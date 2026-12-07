@@ -464,6 +464,7 @@ function openChat(id) {
   showMessageSkeleton(5);
   $('pins').replaceChildren();
   $('pins').appendChild(skeletonBlock('pin-skeleton-chip'));
+  $('pins').setAttribute('aria-busy', 'true');
   $('pins').hidden = false;
   hasMore = false; stick = true; firstLoading = true;
   var token = ++loadTok;
@@ -760,8 +761,11 @@ function appendReplyMediaPreview(target, message, compact) {
   var box = el('span', compact ? 'reply-compose-media' : 'reply-quote-media');
   if (src) {
     var image = el('img', compact ? 'reply-compose-thumb' : 'reply-quote-thumb');
+    box.classList.add('reply-preview-loading');
     image.src = src; image.alt = kind; image.loading = 'lazy'; image.decoding = 'async';
     image.referrerPolicy = 'no-referrer';
+    image.addEventListener('load', function () { box.classList.remove('reply-preview-loading'); }, { once: true });
+    image.addEventListener('error', function () { box.classList.remove('reply-preview-loading'); }, { once: true });
     box.appendChild(image);
   } else {
     box.appendChild(el('span', 'reply-media-placeholder', kind));
@@ -1029,7 +1033,7 @@ async function loadPins(id, tok) {
     .select('id,conversation_id,message_id,pinned_by,created_at')
     .eq('conversation_id', id).order('created_at', { ascending: false }).limit(20);
   if (r.error || tok !== loadTok) {
-    if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
+    if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; $('pins').setAttribute('aria-busy', 'false'); }
     return;
   }
   var ids = r.data.map(function (p) { return p.message_id; });
@@ -1039,13 +1043,14 @@ async function loadPins(id, tok) {
       .select('id,seq,sender_id,content,message_type,created_at')
       .in('id', ids).eq('conversation_id', id);
     if (m.error || tok !== loadTok) {
-      if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
+      if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; $('pins').setAttribute('aria-busy', 'false'); }
       return;
     }
     (m.data || []).forEach(function (x) { messageMap.set(x.id, x); });
   }
   conversationPins = r.data.filter(function (p) { return messageMap.has(p.message_id); })
     .map(function (p) { p.message = messageMap.get(p.message_id); return p; });
+  $('pins').setAttribute('aria-busy', 'false');
   renderPins();
 }
 async function togglePinMessage(message) {
