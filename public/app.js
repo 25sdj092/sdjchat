@@ -1028,14 +1028,20 @@ async function loadPins(id, tok) {
   var r = await sb.from('conversation_pins')
     .select('id,conversation_id,message_id,pinned_by,created_at')
     .eq('conversation_id', id).order('created_at', { ascending: false }).limit(20);
-  if (r.error || tok !== loadTok) return;
+  if (r.error || tok !== loadTok) {
+    if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
+    return;
+  }
   var ids = r.data.map(function (p) { return p.message_id; });
   var messageMap = new Map();
   if (ids.length) {
     var m = await sb.from('messages')
       .select('id,seq,sender_id,content,message_type,created_at')
       .in('id', ids).eq('conversation_id', id);
-    if (m.error || tok !== loadTok) return;
+    if (m.error || tok !== loadTok) {
+      if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
+      return;
+    }
     (m.data || []).forEach(function (x) { messageMap.set(x.id, x); });
   }
   conversationPins = r.data.filter(function (p) { return messageMap.has(p.message_id); })
@@ -1399,6 +1405,7 @@ function stopVoiceRecording(cancel) {
 function finishVoiceRecording() {
   if (!voiceRecorder) return;
   $('voiceSend').disabled = true;
+  setButtonBusy($('voiceSend'), true);
   $('voiceSend').textContent = '전송 중';
   stopVoiceRecording(false);
 }
@@ -1468,6 +1475,7 @@ async function toggleVoiceRecording() {
       $('voiceb').disabled = false;
       $('voiceb').classList.remove('recording');
       $('voiceSend').disabled = false;
+      setButtonBusy($('voiceSend'), false);
       $('voiceSend').textContent = '보내기';
       $('recordingProgress').style.width = '0%';
       if (cancelled) return;
@@ -1565,7 +1573,7 @@ async function fetchGifs(reset) {
   $('gifGrid').setAttribute('aria-busy', 'true');
   gifPickerState.loading = true;
   $('gifMore').disabled = true;
-  $('gifStatus').textContent = 'GIF 불러오는 중…';
+  $('gifStatus').textContent = '';
   try {
     var params = new URLSearchParams({
       api_key: CFG.giphyApiKey,
@@ -1869,9 +1877,9 @@ async function doAdd() {
   var code = $('ac').value.trim();
   if (!/^\d{4}$/.test(code)) return say('4자리 숫자를 입력하세요.');
   if (code === me.code) return say('자신의 코드는 추가할 수 없습니다.');
-  say('요청 중…'); $('ago').disabled = true;
+  say('요청 중…'); $('ago').disabled = true; setButtonBusy($('ago'), true);
   var r = await sb.rpc('send_friend_request', { p_code: code });
-  $('ago').disabled = false;
+  $('ago').disabled = false; setButtonBusy($('ago'), false);
   if (r.error) return say(errText(r.error));
   $('ac').value = '';
   if (r.data === 'sent') say('요청을 보냈습니다. 상대가 수락하면 목록에 추가됩니다.');
@@ -1902,9 +1910,9 @@ function jsay(t) { $('jst').textContent = t || ''; }
 async function doCreateOpenRoom() {
   var name = $('rn').value.trim();
   if (!name) return rsay('오픈채팅방 이름을 입력하세요.');
-  $('rmkb').disabled = true; rsay('오픈채팅방 만드는 중…');
+  $('rmkb').disabled = true; setButtonBusy($('rmkb'), true); rsay('오픈채팅방 만드는 중…');
   var r = await sb.rpc('create_open_room', { p_name: name });
-  $('rmkb').disabled = false;
+  $('rmkb').disabled = false; setButtonBusy($('rmkb'), false);
   if (r.error) {
     var message = msgOf(r.error).indexOf('open_room_limit') >= 0
       ? '오픈채팅방은 한 사람당 하나만 만들 수 있습니다.'
@@ -1921,9 +1929,9 @@ async function doCreateOpenRoom() {
 async function doCreateCodeRoom() {
   var name = $('grn').value.trim();
   if (!name) return rsay('코드방 이름을 입력하세요.');
-  $('grmb').disabled = true; rsay('6자리 코드방 만드는 중…');
+  $('grmb').disabled = true; setButtonBusy($('grmb'), true); rsay('6자리 코드방 만드는 중…');
   var r = await sb.rpc('create_code_room', { p_name: name });
-  $('grmb').disabled = false;
+  $('grmb').disabled = false; setButtonBusy($('grmb'), false);
   if (r.error) return rsay(errText(r.error));
   var room = Array.isArray(r.data) ? r.data[0] : r.data;
   $('grn').value = '';
@@ -1935,9 +1943,9 @@ async function doCreateCodeRoom() {
 async function joinCodeRoom() {
   var code = $('rc').value.trim();
   if (!/^\d{6}$/.test(code)) return jsay('방 코드 6자리를 입력하세요.');
-  $('rcb').disabled = true; jsay('코드 확인 중…');
+  $('rcb').disabled = true; setButtonBusy($('rcb'), true); jsay('코드 확인 중…');
   var r = await sb.rpc('join_code_room', { p_code: code });
-  $('rcb').disabled = false;
+  $('rcb').disabled = false; setButtonBusy($('rcb'), false);
   if (r.error) {
     var m = msgOf(r.error);
     if (m.indexOf('room_kicked_for_3_days') >= 0) return jsay(errText(r.error));
@@ -2042,7 +2050,7 @@ async function deleteRoomPhotos() {
   if (!c || c.id !== PHOTO_CLEANUP_ROOM_ID || c.owner !== me.id) return;
   if (!confirm('"' + c.name + '" 방에 첨부된 사진을 모두 삭제할까요?\n\n사진 파일은 복구할 수 없습니다. 채팅 기록에는 "사진이 삭제되었습니다."라고 표시됩니다.')) return;
 
-  $('rph').disabled = true;
+  $('rph').disabled = true; setButtonBusy($('rph'), true);
   try {
     var listing = await sb.storage.from(BUCKET).list(c.id, { limit: 1000 });
     if (listing.error) {
@@ -2073,7 +2081,7 @@ async function deleteRoomPhotos() {
   } catch (e) {
     hint('사진 삭제 중 오류가 발생했습니다.');
   } finally {
-    $('rph').disabled = false;
+    $('rph').disabled = false; setButtonBusy($('rph'), false);
   }
 }
 
@@ -2188,7 +2196,7 @@ async function saveSub(sub) {
 async function enablePush() {     // 권한이 이미 granted 일 때 구독을 만들고 서버에 저장한다
   if (pushBusy) return;
   pushBusy = true; lastErr = '';
-  setNst('푸시 구독 중…', 'warn'); $('nb').disabled = true;
+  setNst('푸시 구독 중…', 'warn'); $('nb').disabled = true; setButtonBusy($('nb'), true);
   try {
     var reg = await getReg();
     var key = await getVapidKey();
@@ -2197,16 +2205,18 @@ async function enablePush() {     // 권한이 이미 granted 일 때 구독을 
     lset('pm_pushoff', false);
   } catch (e) { lastErr = 'Push 구독 실패 — ' + msgOf(e); }
   pushBusy = false;
+  setButtonBusy($('nb'), false);
   refreshNb();
 }
 async function disablePush() {
-  pushBusy = true; lastErr = ''; $('nb').disabled = true;
+  pushBusy = true; lastErr = ''; $('nb').disabled = true; setButtonBusy($('nb'), true);
   try {
     var sub = await currentSub();
     if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
     lset('pm_pushoff', true);
   } catch (e) { lastErr = '알림을 끄지 못했습니다 — ' + errMsg(e); }
   pushBusy = false;
+  setButtonBusy($('nb'), false);
   refreshNb();
 }
 function onNbClick() {
@@ -2386,7 +2396,7 @@ function regError(e) {
 }
 async function register(name) {
   var rs = $('rs'), go = $('go');
-  go.disabled = true; rs.textContent = '연결 중…';
+  go.disabled = true; setButtonBusy(go, true); rs.textContent = '연결 중…';
   try {
     var s = (await sb.auth.getSession()).data.session;
     if (!s) { var a = await sb.auth.signInAnonymously(); if (a.error) throw a.error; }
@@ -2395,8 +2405,10 @@ async function register(name) {
     var p = Array.isArray(r.data) ? r.data[0] : r.data;
     me = { id: p.id, name: p.username, code: p.user_code, nameChangedAt: p.username_changed_at || null };
     lset('pm_me', me); lset('pm_had', true);
+    setButtonBusy(go, false);
     enter();
   } catch (e) {
+    setButtonBusy(go, false);
     rs.textContent = regError(e);
     go.disabled = false;
   }
