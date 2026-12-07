@@ -273,3 +273,50 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
   #voiceb{padding-left:7px;padding-right:7px}
   .b.audio{min-width:min(250px,72vw)}
 }
+
+
+/* 메시지 링크 미리보기 */
+.link-preview{display:flex;align-items:stretch;max-width:min(390px,78vw);margin-top:6px;overflow:hidden;border:1px solid #dfe3e8;border-radius:10px;background:#fff;color:#1f2328;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.link-preview:hover{background:#f8fafc;border-color:#c8d1dc}
+.link-preview-image{display:block;flex:none;width:108px;height:96px;object-fit:cover;background:#eef0f2}
+.link-preview-body{display:flex;flex:1;min-width:0;flex-direction:column;justify-content:center;gap:4px;padding:9px 11px}
+.link-preview-title{font-size:13px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.link-preview-description{font-size:11px;line-height:1.35;color:#697586;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.link-preview-domain{font-size:10px;color:#8a9097;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 반응을 이모지 중심으로 크게 표시 */
+.message-actions{gap:7px;align-items:center}
+.message-actions .reply-btn,.message-actions .pin-btn{padding:4px 7px;font-size:11px;border-radius:14px;color:#687386;background:transparent;border-color:transparent}
+.message-actions .reply-btn:hover,.message-actions .pin-btn:hover{background:#edf1f6;color:#263242}
+.message-actions .react-btn{width:30px;height:30px;padding:0;border-radius:50%;font-size:20px;line-height:1;color:#344054;background:#f2f4f7;border:1px solid #e2e6eb}
+.message-actions .react-btn:hover{background:#e8eef7;border-color:#b8c8df;transform:scale(1.06)}
+.emoji-picker{display:grid;grid-template-columns:repeat(7,36px);gap:4px;padding:7px;background:#fff;border:1px solid #e0e5ec;border-radius:22px;box-shadow:0 5px 18px rgba(20,30,50,.14);z-index:3}
+.emoji-picker .emoji-choice{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1}
+.emoji-picker .emoji-choice:hover{background:#eef2f7;transform:scale(1.12)}
+.reaction-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
+.reaction-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border:1px solid #dce3ec;border-radius:18px;background:#f7f9fc;color:#354052;font-size:14px;line-height:1.4;font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.reaction-chip.selected{border-color:#8bb6f5;background:#e6f0ff;color:#174ea6;box-shadow:0 0 0 1px rgba(37,99,235,.08)}
+.reaction-chip:active{transform:scale(.96)}
+
+/* 이미지/GIF 답글 미리보기 */
+#replying{align-items:center;gap:9px;margin:0 14px 7px;padding:7px 9px;border-left:3px solid #2563eb;background:#f1f5fb;border-radius:8px}
+#replyText{display:flex;align-items:center;gap:9px;flex:1;min-width:0;overflow:hidden;white-space:normal}
+.reply-compose-info{display:flex;flex-direction:column;gap:1px;min-width:0;overflow:hidden}
+.reply-compose-name{font-size:11px;color:#344054;line-height:1.3}
+.reply-compose-caption{font-size:12px;color:#667085;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply-compose-media,.reply-quote-media{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.reply-compose-thumb{display:block;width:42px;height:42px;flex:none;object-fit:cover;border-radius:5px;background:#e4e7ec}
+.reply-media-label{font-size:11px;color:#667085;white-space:nowrap}
+.reply-quote{gap:5px;padding:5px 7px;max-width:min(320px,75vw);border-left:3px solid #9bb9e7;background:#f5f7fa;border-radius:6px;cursor:default}
+.reply-quote-name{font-size:11px;color:#667085;font-weight:700}
+.reply-quote-media{cursor:zoom-in}
+.reply-quote-thumb{display:block;width:48px;height:48px;flex:none;object-fit:cover;border-radius:5px;background:#e4e7ec}
+.reply-media-placeholder{display:flex;align-items:center;justify-content:center;width:48px;height:48px;background:#e4e7ec;border-radius:5px;font-size:11px;color:#667085}
+@media(max-width:700px){
+  .link-preview{max-width:min(340px,82vw)}
+  .link-preview-image{width:88px;height:88px}
+  .link-preview-body{padding:7px 9px}
+  .emoji-picker{grid-template-columns:repeat(4,36px)}
+  #replying{margin-left:8px;margin-right:8px}
+  .reply-quote{max-width:80vw}
+}
