@@ -22,6 +22,72 @@ var noop = function () {};
 /* ---------- LocalStorage (내 프로필 캐시만) ---------- */
 function lget(k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
 function lset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+var themeExplicit = false, themeMedia = null;
+function applyTheme(theme) {
+  var next = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  ['themeSide', 'themeChat'].forEach(function (id) {
+    var button = $(id);
+    if (!button) return;
+    var toDark = next !== 'dark';
+    button.textContent = toDark ? '☾' : '☀';
+    button.setAttribute('aria-label', toDark ? '다크 모드로 전환' : '라이트 모드로 전환');
+    button.title = toDark ? '다크 모드로 전환' : '라이트 모드로 전환';
+  });
+}
+function toggleTheme() {
+  var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  themeExplicit = true;
+  lset('sdjchat_theme', next);
+  applyTheme(next);
+}
+function initTheme() {
+  var saved = lget('sdjchat_theme', null);
+  themeExplicit = saved === 'light' || saved === 'dark';
+  themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  applyTheme(themeExplicit ? saved : (themeMedia && themeMedia.matches ? 'dark' : 'light'));
+  if (themeMedia) {
+    var onSystemTheme = function (event) {
+      if (!themeExplicit) applyTheme(event.matches ? 'dark' : 'light');
+    };
+    if (themeMedia.addEventListener) themeMedia.addEventListener('change', onSystemTheme);
+    else if (themeMedia.addListener) themeMedia.addListener(onSystemTheme);
+  }
+}
+function skeletonBlock(cls) { return el('span', 'skeleton-block' + (cls ? ' ' + cls : '')); }
+function makeMessageSkeleton(side, width) {
+  var row = el('div', 'm skeleton-message' + (side === 'right' ? ' me' : ''));
+  var col = el('div', 'col');
+  if (side !== 'right') col.appendChild(skeletonBlock('skeleton-name'));
+  var bubble = skeletonBlock('skeleton-bubble');
+  bubble.style.width = width || '190px';
+  bubble.style.height = side === 'right' ? '42px' : '48px';
+  col.appendChild(bubble); row.appendChild(col);
+  return row;
+}
+function showMessageSkeleton(count) {
+  msEl.setAttribute('aria-busy', 'true');
+  msEl.replaceChildren();
+  var frag = document.createDocumentFragment();
+  var rows = [['left','190px'],['right','150px'],['left','238px'],['right','176px'],['left','165px']];
+  for (var i = 0; i < Math.min(count || rows.length, rows.length); i++) {
+    frag.appendChild(makeMessageSkeleton(rows[i][0], rows[i][1]));
+  }
+  msEl.appendChild(frag);
+}
+function makeOlderSkeleton() {
+  var wrap = el('div', 'older-skeleton');
+  wrap.setAttribute('aria-hidden', 'true');
+  wrap.appendChild(makeMessageSkeleton('left', '180px'));
+  wrap.appendChild(makeMessageSkeleton('right', '132px'));
+  return wrap;
+}
+function removeSkeleton(node) { if (node && node.parentNode) node.parentNode.removeChild(node); }
+function setButtonBusy(button, busy) {
+  if (!button) return;
+  button.classList.toggle('is-loading', !!busy);
+  button.setAttribute('aria-busy', busy ? 'true' : 'false');
+}
 
 /* ---------- 상태 ---------- */
 var sb = null, me = null, chan = null, presenceChan = null, netOk = false;
@@ -305,6 +371,7 @@ async function loadAll() {
   });
 
   setNet(true);
+  if ($('listSkeleton')) $('listSkeleton').hidden = true;
   if (active && !convs.has(active)) showList();
   renderLists(); renderReqs();
   if (active) { updateHeader(); refreshNames(); refreshNums(); if (panelOpen) renderPanel(); scheduleRead(); }
@@ -394,9 +461,10 @@ function openChat(id) {
   shown = new Map(); queued = [];
   conversationPins = [];
   loadedEventIds = new Set();
-  msEl.replaceChildren();
+  showMessageSkeleton(5);
   $('pins').replaceChildren();
-  $('pins').hidden = true;
+  $('pins').appendChild(skeletonBlock('pin-skeleton-chip'));
+  $('pins').hidden = false;
   hasMore = false; stick = true; firstLoading = true;
   var token = ++loadTok;
   loadLatest(id, token);
@@ -420,6 +488,8 @@ async function loadLatest(id, tok) {
   var frag = document.createDocumentFragment();
   arr.forEach(function (m) { if (!shown.has(m.id)) frag.appendChild(addEntry(m)); });
   msEl.replaceChildren(frag);
+  msEl.setAttribute('aria-busy', 'false');
+  if (!arr.length) msEl.appendChild(el('div', 'chat-empty', '아직 대화가 없습니다. 첫 메시지를 보내 보세요.'));
   hasMore = full;
   firstLoading = false;
   var q = queued; queued = [];
@@ -439,8 +509,11 @@ async function loadOlder() {
   if (!fs) return;
   loadingOld = true;
   var id = active, tok = loadTok;
+  var skeleton = makeOlderSkeleton();
+  msEl.insertBefore(skeleton, msEl.firstChild);
   var r = await sb.from('messages').select(COLS).eq('conversation_id', id).lt('seq', fs).order('seq', { ascending: false }).limit(PAGE);
   if (!r.error) { await signMany(r.data); await loadReplyTargets(r.data); await loadReactions(r.data); }
+  removeSkeleton(skeleton);
   loadingOld = false;
   if (tok !== loadTok) return;
   if (r.error) { hint('이전 메시지를 불러오지 못했습니다.'); return; }
@@ -450,7 +523,7 @@ async function loadOlder() {
   var frag = document.createDocumentFragment();
   arr.forEach(function (m) { if (!shown.has(m.id)) frag.appendChild(addEntry(m)); });
   msEl.insertBefore(frag, msEl.firstChild);
-  msEl.scrollTop = t + (msEl.scrollHeight - h);        // 보던 위치 유지
+  msEl.scrollTop = t + (msEl.scrollHeight - h);
   if (hasMore && msEl.scrollHeight <= msEl.clientHeight) loadOlder();
 }
 
@@ -625,25 +698,30 @@ function renderLinkPreview(container, message) {
   card.href = url; card.target = '_blank';
   card.rel = 'noopener noreferrer nofollow';
   card.referrerPolicy = 'no-referrer';
-  var image = el('img', 'link-preview-image');
+  var image = new Image();
+  image.className = 'link-preview-image';
   image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
   image.hidden = true;
+  var imageSkeleton = skeletonBlock('link-preview-image-skeleton');
   var body = el('span', 'link-preview-body');
-  var title = el('strong', 'link-preview-title', parsed.hostname);
-  var description = el('span', 'link-preview-description', '미리보기 불러오는 중');
+  var title = skeletonBlock('link-preview-title-skeleton');
+  var description = skeletonBlock('link-preview-description-skeleton');
   var domain = el('span', 'link-preview-domain', parsed.hostname);
   body.appendChild(title); body.appendChild(description); body.appendChild(domain);
-  card.appendChild(image); card.appendChild(body);
+  card.appendChild(imageSkeleton); card.appendChild(image); card.appendChild(body);
+  card.setAttribute('aria-busy', 'true');
   container.appendChild(card);
   getLinkPreview(url).then(function (data) {
     if (!card.isConnected) return;
+    title.classList.remove('skeleton-block', 'link-preview-title-skeleton');
+    description.classList.remove('skeleton-block', 'link-preview-description-skeleton');
+    removeSkeleton(imageSkeleton);
     if (data) {
       title.textContent = data.title || parsed.hostname;
       description.textContent = data.description || url;
       domain.textContent = data.publisher || parsed.hostname;
       if (data.image) {
-        image.src = data.image;
-        image.hidden = false;
+        image.src = data.image; image.hidden = false;
         image.addEventListener('error', function () { image.hidden = true; }, { once: true });
       }
     } else {
@@ -651,6 +729,7 @@ function renderLinkPreview(container, message) {
       description.textContent = '링크를 열어 미리보기 확인';
       domain.textContent = url;
     }
+    card.setAttribute('aria-busy', 'false');
   });
 }
 async function loadReplyTargets(messages) {
@@ -787,15 +866,17 @@ function addEntry(m) {
   }
   var b = el('div', 'b'), audioPlayer = null;
   if (m.message_type === 'image' || m.message_type === 'gif') {
-    b.className = 'b img' + (m.message_type === 'gif' ? ' gif' : '');
+    b.className = 'b img media-loading' + (m.message_type === 'gif' ? ' gif' : '');
+    b.setAttribute('aria-busy', 'true');
     var im = new Image();
     im.alt = m.message_type === 'gif' ? 'GIF' : '사진';
     im.loading = 'lazy'; im.decoding = 'async'; im.draggable = false;
-    im.addEventListener('load', function () { if (stick) msEl.scrollTop = msEl.scrollHeight; });
+    im.addEventListener('load', function () { b.classList.remove('media-loading'); b.setAttribute('aria-busy', 'false'); if (stick) msEl.scrollTop = msEl.scrollHeight; });
+    im.addEventListener('error', function () { b.classList.remove('media-loading'); b.setAttribute('aria-busy', 'false'); });
     im.addEventListener('click', function () { openLb(im.currentSrc || im.src); });
     if (m.message_type === 'gif') {
       if (isGiphyMediaUrl(m.content)) im.src = m.content;
-      else im.alt = 'GIF 주소가 올바르지 않습니다';
+      else { im.alt = 'GIF 주소가 올바르지 않습니다'; b.classList.remove('media-loading'); }
     } else {
       im.addEventListener('error', function () {
         if (im._retried || m._blob) return;
@@ -822,7 +903,9 @@ function addEntry(m) {
         if (fresh && fresh.u) player.src = fresh.u;
       });
     });
-    player.addEventListener('canplay', function () { player._retried = false; });
+    player.addEventListener('waiting', function () { b.classList.add('audio-buffering'); });
+    player.addEventListener('canplay', function () { player._retried = false; b.classList.remove('audio-buffering'); });
+    player.addEventListener('playing', function () { b.classList.remove('audio-buffering'); });
     if (m._audioBlob) player.src = m._audioBlob;
     else setAudioSrc(player, m);
     b.appendChild(player);
@@ -1455,6 +1538,14 @@ function closeGifPicker() {
   if (gifPickerState.controller) gifPickerState.controller.abort();
   gifPickerState.loading = false;
 }
+async function showGifSkeleton() {
+  var grid = $('gifGrid');
+  for (var i = 0; i < 6; i++) {
+    var tile = el('div', 'gif-skeleton skeleton-block');
+    tile.setAttribute('aria-hidden', 'true'); grid.appendChild(tile);
+  }
+}
+function clearGifSkeleton() { $('gifGrid').querySelectorAll('.gif-skeleton').forEach(removeSkeleton); }
 async function fetchGifs(reset) {
   if (!CFG.giphyApiKey) {
     $('gifStatus').textContent = 'GIPHY API 키가 설정되지 않았습니다.';
@@ -1469,7 +1560,9 @@ async function fetchGifs(reset) {
     gifPickerState.offset = 0;
     gifPickerState.total = 0;
     $('gifGrid').replaceChildren();
-  }
+  } else clearGifSkeleton();
+  showGifSkeleton();
+  $('gifGrid').setAttribute('aria-busy', 'true');
   gifPickerState.loading = true;
   $('gifMore').disabled = true;
   $('gifStatus').textContent = 'GIF 불러오는 중…';
@@ -1499,6 +1592,7 @@ async function fetchGifs(reset) {
     var items = Array.isArray(payload.data) ? payload.data : [];
     gifPickerState.total = Number(payload.pagination && payload.pagination.total_count) || 0;
     if (!items.length && !gifPickerState.offset) {
+      clearGifSkeleton(); $('gifGrid').setAttribute('aria-busy', 'false');
       $('gifStatus').textContent = '검색 결과가 없습니다.';
       $('gifMore').hidden = true;
       return;
@@ -1529,7 +1623,9 @@ async function fetchGifs(reset) {
       image.loading = 'lazy';
       image.decoding = 'async';
       image.draggable = false;
-      image.addEventListener('load', function () { giphyTrack(item, 'onload'); }, { once: true });
+      pick.classList.add('is-loading');
+      image.addEventListener('load', function () { pick.classList.remove('is-loading'); giphyTrack(item, 'onload'); }, { once: true });
+      image.addEventListener('error', function () { pick.classList.remove('is-loading'); pick.classList.add('load-failed'); }, { once: true });
       pick.appendChild(image);
       if (canSend) {
         pick.addEventListener('click', function () {
@@ -1539,7 +1635,9 @@ async function fetchGifs(reset) {
       }
       frag.appendChild(pick);
     });
+    clearGifSkeleton();
     $('gifGrid').appendChild(frag);
+    $('gifGrid').setAttribute('aria-busy', 'false');
     gifPickerState.offset += items.length;
     var more = gifPickerState.offset < gifPickerState.total && items.length > 0;
     $('gifMore').hidden = !more;
@@ -1547,12 +1645,14 @@ async function fetchGifs(reset) {
   } catch (error) {
     if (error && error.name === 'AbortError') return;
     if (token === gifPickerState.token) {
+      clearGifSkeleton(); $('gifGrid').setAttribute('aria-busy', 'false');
       $('gifStatus').textContent = 'GIF를 불러오지 못했습니다. 잠시 후 다시 시도하세요.';
       $('gifMore').hidden = true;
     }
   } finally {
     if (token === gifPickerState.token) {
       gifPickerState.loading = false;
+      clearGifSkeleton(); $('gifGrid').setAttribute('aria-busy', 'false');
       $('gifMore').disabled = false;
     }
   }
@@ -2268,6 +2368,7 @@ function resetState() {
 }
 /* ---------- 시작 ---------- */
 function showReg(msg) {
+  $('boot').hidden = true;
   $('app').hidden = true;
   $('reg').hidden = false;
   $('go').disabled = false;
@@ -2301,10 +2402,12 @@ async function register(name) {
   }
 }
 function enter() {
+  $('boot').hidden = true;
   $('reg').hidden = true;
   $('app').hidden = false;
   setAdminName($('myn'), me.id, me.name);
   $('myc').textContent = me.code;
+  if ($('listSkeleton')) $('listSkeleton').hidden = false;
   renderLists(); renderReqs();
   setNet(false, '서버 연결 중…');
   var c = new URLSearchParams(location.search).get('c');        // 알림을 눌러 새로 열린 경우
@@ -2354,6 +2457,9 @@ async function start() {
 
 function init() {
   msEl = $('ms'); inp = $('inp');
+  initTheme();
+  $('themeSide').addEventListener('click', toggleTheme);
+  $('themeChat').addEventListener('click', toggleTheme);
 
   var nameInput = $('nm');
   // 영문 키보드 상태에서도 입력은 그대로 두고, 시작 버튼을 눌렀을 때 한글 규칙을 검사한다.
