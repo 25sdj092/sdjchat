@@ -228,7 +228,7 @@ function openRoomItem(room, index) {
   li.appendChild(el('span', 'join-state', joined ? '참여 중' : '참가'));
   li.addEventListener('click', function () {
     if (joined) openChat(room.id);
-    else joinOpenRoom(room.id);
+    else joinOpenRoom(room.id, li);
   });
   fre[room.id] = { li: li, bd: bd };
   return li;
@@ -1631,9 +1631,9 @@ async function fetchGifs(reset) {
       image.loading = 'lazy';
       image.decoding = 'async';
       image.draggable = false;
-      pick.classList.add('is-loading');
-      image.addEventListener('load', function () { pick.classList.remove('is-loading'); giphyTrack(item, 'onload'); }, { once: true });
-      image.addEventListener('error', function () { pick.classList.remove('is-loading'); pick.classList.add('load-failed'); }, { once: true });
+      pick.classList.add('image-loading');
+      image.addEventListener('load', function () { pick.classList.remove('image-loading'); giphyTrack(item, 'onload'); }, { once: true });
+      image.addEventListener('error', function () { pick.classList.remove('image-loading'); pick.classList.add('load-failed'); }, { once: true });
       pick.appendChild(image);
       if (canSend) {
         pick.addEventListener('click', function () {
@@ -1959,12 +1959,17 @@ async function joinCodeRoom() {
   await reload();
   openChat(r.data.id);
 }
-async function joinOpenRoom(id) {
-  var r = await sb.rpc('join_open_room', { p_conv: id });
-  if (r.error) { hint(errText(r.error)); return; }
-  if (!r.data || !r.data.ok) { hint('이 오픈채팅방은 더 이상 참가할 수 없습니다.'); scheduleOpenRoomsReload(); return; }
-  await reload();
-  openChat(id);
+async function joinOpenRoom(id, item) {
+  if (item) { item.classList.add('is-skeleton-loading'); item.setAttribute('aria-busy', 'true'); }
+  try {
+    var r = await sb.rpc('join_open_room', { p_conv: id });
+    if (r.error) { hint(errText(r.error)); return; }
+    if (!r.data || !r.data.ok) { hint('이 오픈채팅방은 더 이상 참가할 수 없습니다.'); scheduleOpenRoomsReload(); return; }
+    await reload();
+    openChat(id);
+  } finally {
+    if (item) { item.classList.remove('is-skeleton-loading'); item.setAttribute('aria-busy', 'false'); }
+  }
 }
 function nameNotice(message) { toast('이름 수정', message, null); }
 async function editMyName() {
@@ -2228,10 +2233,11 @@ function onNbClick() {
     return;
   }
   if (perm === 'default') {
-    pushBusy = true; lastErr = ''; $('nb').disabled = true;
+    pushBusy = true; lastErr = ''; $('nb').disabled = true; setButtonBusy($('nb'), true);
     // await나 다른 비동기 작업을 거치지 않고 클릭 이벤트 안에서 요청한다.
     askPermission().then(function (result) {
       pushBusy = false;
+      setButtonBusy($('nb'), false);
       if (result === 'granted') {
         enablePush();
       } else if (result === 'denied') {
@@ -2247,6 +2253,7 @@ function onNbClick() {
       }
     }).catch(function (e) {
       pushBusy = false;
+      setButtonBusy($('nb'), false);
       $('nb').disabled = false;
       lastErr = '알림 권한 요청 실패 — ' + msgOf(e);
       refreshNb();
