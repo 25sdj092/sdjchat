@@ -580,15 +580,14 @@ function getLinkPreview(url) {
   var cached = linkPreviewCache[url];
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.data || null);
   if (linkPreviewPending.has(url)) return linkPreviewPending.get(url);
-  var request = fetch('https://api.microlink.io/?url=' + encodeURIComponent(url) +
-    '&filter=' + encodeURIComponent('title,description,image,url,logo,publisher'), {
-      method: 'GET', credentials: 'omit', cache: 'no-store'
+  var request = fetch('/api/link-preview?url=' + encodeURIComponent(url), {
+      method: 'GET', credentials: 'same-origin'
     }).then(function (response) {
       if (!response.ok) throw new Error('preview_http_' + response.status);
       return response.json();
-    }).then(function (payload) {
-      if (!payload || payload.status !== 'success' || !payload.data) throw new Error('preview_unavailable');
-      var data = payload.data, image = data.image && data.image.url;
+    }).then(function (data) {
+      if (!data || data.error) throw new Error('preview_unavailable');
+      var image = data.image;
       if (image) {
         try {
           var imageUrl = new URL(image);
