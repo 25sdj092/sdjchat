@@ -383,6 +383,7 @@ function openChat(id) {
   $('pl').hidden = true;
   clearReplyInput(); hideMentionMenu();
   reactionsByMessage = new Map();
+  replyTargetsById = new Map();
   var isRoom = c.type === 'open' || c.type === 'group';
   $('pb').hidden = !isRoom;
   $('lv').hidden = !isRoom && !isAdmin();
@@ -675,7 +676,7 @@ function replyMediaSource(message) {
   return '';
 }
 function appendReplyMediaPreview(target, message, compact) {
-  var kind = message.message_type === 'gif' ? 'GIF' : '사진';
+  var kind = message.message_type === 'gif' || message.mime_type === 'image/gif' ? 'GIF' : '사진';
   var src = replyMediaSource(message);
   var box = el('span', compact ? 'reply-compose-media' : 'reply-quote-media');
   if (src) {
