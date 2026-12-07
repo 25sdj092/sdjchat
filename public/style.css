@@ -615,3 +615,31 @@ html[data-theme="dark"] .gif-result.image-loading{background:#303743}
 @media(prefers-reduced-motion:reduce){
   .fr.is-skeleton-loading::after,.gif-result.image-loading::after{animation:none;transform:none;opacity:.35}
 }
+
+
+/* Additional contrast and media preview loading states for dark mode */
+html[data-theme="dark"] .room-guide,
+html[data-theme="dark"] #rs,
+html[data-theme="dark"] #ast,
+html[data-theme="dark"] #rst,
+html[data-theme="dark"] #jst,
+html[data-theme="dark"] #hint,
+html[data-theme="dark"] #gifStatus,
+html[data-theme="dark"] .pins-label,
+html[data-theme="dark"] .room-card p,
+html[data-theme="dark"] .reply-media-label{color:#aab4c2}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder{color:#828d9c}
+html[data-theme="dark"] .message-link{color:#8bc5ff}
+html[data-theme="dark"] .mention{color:#8bc5ff}
+html[data-theme="dark"] .me .mention{color:#e0efff}
+html[data-theme="dark"] .reply-quote-text{color:#dbe3ee}
+html[data-theme="dark"] #recordingText{color:#ffc5cd}
+.reply-preview-loading{position:relative}
+.reply-preview-loading::after{
+  content:"";position:absolute;left:0;top:0;width:48px;height:48px;border-radius:5px;
+  background:linear-gradient(100deg,transparent 16%,var(--skeleton-shine) 48%,transparent 80%);
+  animation:skeleton-shimmer 1.55s ease-in-out infinite;pointer-events:none
+}
+.reply-compose-media.reply-preview-loading::after{width:42px;height:42px}
+@media(prefers-reduced-motion:reduce){.reply-preview-loading::after{animation:none;opacity:.35}}
