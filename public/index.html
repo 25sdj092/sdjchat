@@ -7,9 +7,48 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261124-2">
 <link rel="shortcut icon" href="/favicon.svg?v=20261124-2">
 <link rel="apple-touch-icon" href="/favicon.svg?v=20261124-2">
-<link rel="stylesheet" href="style.css?v=20261207-link-reaction-reply">
+<script>
+(function () {
+  try {
+    var saved = JSON.parse(localStorage.getItem('sdjchat_theme'));
+    var theme = saved === 'light' || saved === 'dark' ? saved :
+      (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme;
+  } catch (e) { document.documentElement.dataset.theme = 'light'; }
+})();
+</script>
+<link rel="stylesheet" href="style.css?v=20261207-skeleton-theme">
 </head>
 <body>
+
+<div id="boot" role="status" aria-label="서고챗 불러오는 중">
+  <aside class="boot-sidebar">
+    <div class="boot-top"><span class="skeleton-block boot-brand"></span><span class="skeleton-block boot-theme"></span></div>
+    <div class="boot-profile">
+      <span class="skeleton-block boot-name"></span>
+      <span class="skeleton-block boot-code"></span>
+    </div>
+    <div class="boot-actions"><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div>
+    <div class="boot-list">
+      <span class="skeleton-block boot-section"></span>
+      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
+      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
+      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
+      <span class="skeleton-block boot-section"></span>
+      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
+    </div>
+  </aside>
+  <main class="boot-main">
+    <div class="boot-chat-head"><span class="skeleton-block"></span><span class="skeleton-block"></span></div>
+    <div class="boot-messages">
+      <span class="skeleton-block boot-bubble left"></span>
+      <span class="skeleton-block boot-bubble right"></span>
+      <span class="skeleton-block boot-bubble left short"></span>
+      <span class="skeleton-block boot-bubble right"></span>
+    </div>
+    <div class="boot-input"><span class="skeleton-block"></span><i class="skeleton-block"></i></div>
+  </main>
+</div>
 
 <div id="reg" hidden>
   <form id="rf" autocomplete="off">
@@ -22,7 +61,7 @@
 
 <div id="app" data-v="list" hidden>
   <aside>
-    <div class="top"><b>서고챗</b><span class="net"><i id="nd" class="dot"></i><span id="nt"></span></span></div>
+    <div class="top"><b>서고챗</b><button id="themeSide" class="theme-toggle" type="button" aria-label="다크모드 전환" title="다크모드 전환">◐</button><span class="net"><i id="nd" class="dot"></i><span id="nt"></span></span></div>
     <div class="me">
       <div class="mr"><div id="myn" class="nm"></div><button id="nameb" type="button">이름 수정</button></div>
       <div class="code">내 코드 <b id="myc" role="button" tabindex="0" title="숫자를 클릭하면 복사됩니다."></b><button id="addb" type="button">+ 친구 추가</button></div>
@@ -75,6 +114,12 @@
       <button id="fh" class="section-toggle" type="button" aria-expanded="true" aria-controls="fl">
         <span>친구 목록</span><span class="section-arrow" aria-hidden="true">⌄</span>
       </button>
+      <div id="listSkeleton" class="skeleton-list" hidden aria-hidden="true">
+        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
+        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
+        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
+        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
+      </div>
       <ul id="fl"></ul>
       <button id="rh" class="section-toggle" type="button" aria-expanded="true" aria-controls="rl" hidden>
         <span>오픈채팅방</span><span class="section-arrow" aria-hidden="true">⌄</span>
@@ -91,7 +136,7 @@
       <header>
         <button id="bk" class="back" type="button" aria-label="목록">‹</button>
         <div class="hd"><div id="cn" class="nm"></div><div id="cs" class="st"></div></div>
-        <div class="hb">
+        <div class="hb"><button id="themeChat" class="theme-toggle" type="button" aria-label="다크모드 전환" title="다크모드 전환">◐</button>
           <button id="rph" type="button" hidden>사진 삭제</button>
           <button id="rnm" type="button" hidden>방 이름 수정</button>
           <button id="pb" type="button" hidden>참여자</button>
@@ -142,6 +187,6 @@
 
 <script src="config.js"></script>
 <script src="supabase.js"></script>
-<script src="app.js?v=20261207-link-reaction-reply"></script>
+<script src="app.js?v=20261207-skeleton-theme"></script>
 </body>
 </html>
