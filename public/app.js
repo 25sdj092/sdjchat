@@ -34,6 +34,9 @@ var shown = new Map();           // 화면에 있는 메시지 id -> entry
 var outbox = new Map();          // 전송 중/실패 메시지 (메모리)
 var urls = new Map();            // 이미지 Signed URL 캐시
 var audioUrls = new Map();       // 음성 Signed URL 캐시
+var replyTargetsById = new Map(); // 답글 원본 메시지 캐시
+var linkPreviewPending = new Map();
+var linkPreviewCache = lget('sdjchat_link_preview_cache', {});
 var loadTok = 0, firstLoading = false, queued = [], hasMore = false, loadingOld = false, stick = true;
 var pendingOpen = null, panelOpen = false;
 var msEl, inp;
@@ -410,6 +413,7 @@ async function loadLatest(id, tok) {
   var full = r.data.length === PAGE;
   var arr = r.data.reverse();
   await signMany(arr);
+  await loadReplyTargets(arr);
   await loadReactions(arr);
   if (tok !== loadTok) return;
   var frag = document.createDocumentFragment();
@@ -435,7 +439,7 @@ async function loadOlder() {
   loadingOld = true;
   var id = active, tok = loadTok;
   var r = await sb.from('messages').select(COLS).eq('conversation_id', id).lt('seq', fs).order('seq', { ascending: false }).limit(PAGE);
-  if (!r.error) { await signMany(r.data); await loadReactions(r.data); }
+  if (!r.error) { await signMany(r.data); await loadReplyTargets(r.data); await loadReactions(r.data); }
   loadingOld = false;
   if (tok !== loadTok) return;
   if (r.error) { hint('이전 메시지를 불러오지 못했습니다.'); return; }
@@ -550,12 +554,163 @@ function renderMessageText(target, m, c) {
   }
   target.appendChild(document.createTextNode(content.slice(last)));
 }
+function firstMessageLink(content) {
+  var match = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/i.exec(String(content || ''));
+  if (!match) return null;
+  var raw = match[0];
+  while (/[.,!?;:)\]}，。！？、]$/.test(raw)) raw = raw.slice(0, -1);
+  try {
+    var url = new URL(/^www\./i.test(raw) ? 'https://' + raw : raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    var host = url.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+    url.hash = '';
+    return url.href;
+  } catch (e) { return null; }
+}
+function saveLinkPreviewCache() {
+  var keys = Object.keys(linkPreviewCache);
+  if (keys.length > 60) {
+    keys.sort(function (a, b) { return (linkPreviewCache[a].savedAt || 0) - (linkPreviewCache[b].savedAt || 0); });
+    keys.slice(0, keys.length - 60).forEach(function (key) { delete linkPreviewCache[key]; });
+  }
+  lset('sdjchat_link_preview_cache', linkPreviewCache);
+}
+function getLinkPreview(url) {
+  var cached = linkPreviewCache[url];
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.data || null);
+  if (linkPreviewPending.has(url)) return linkPreviewPending.get(url);
+  var request = fetch('https://api.microlink.io/?url=' + encodeURIComponent(url) +
+    '&filter=' + encodeURIComponent('title,description,image,url,logo,publisher'), {
+      method: 'GET', credentials: 'omit', cache: 'no-store'
+    }).then(function (response) {
+      if (!response.ok) throw new Error('preview_http_' + response.status);
+      return response.json();
+    }).then(function (payload) {
+      if (!payload || payload.status !== 'success' || !payload.data) throw new Error('preview_unavailable');
+      var data = payload.data, image = data.image && data.image.url;
+      if (image) {
+        try {
+          var imageUrl = new URL(image);
+          if (imageUrl.protocol !== 'https:' && imageUrl.protocol !== 'http:') image = '';
+          else image = imageUrl.href;
+        } catch (e) { image = ''; }
+      }
+      var result = {
+        title: String(data.title || ''),
+        description: String(data.description || ''),
+        publisher: String(data.publisher || ''),
+        image: image || ''
+      };
+      linkPreviewCache[url] = { data: result, savedAt: Date.now(), expiresAt: Date.now() + 7 * 86400000 };
+      saveLinkPreviewCache();
+      return result;
+    }).catch(function () {
+      linkPreviewCache[url] = { data: null, savedAt: Date.now(), expiresAt: Date.now() + 10 * 60 * 1000 };
+      saveLinkPreviewCache();
+      return null;
+    }).then(function (result) {
+      linkPreviewPending.delete(url);
+      return result;
+    });
+  linkPreviewPending.set(url, request);
+  return request;
+}
+function renderLinkPreview(container, message) {
+  if (!message || message.message_type !== 'text') return;
+  var url = firstMessageLink(message.content);
+  if (!url) return;
+  var parsed = new URL(url);
+  var card = el('a', 'link-preview');
+  card.href = url; card.target = '_blank';
+  card.rel = 'noopener noreferrer nofollow';
+  card.referrerPolicy = 'no-referrer';
+  var image = el('img', 'link-preview-image');
+  image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+  image.hidden = true;
+  var body = el('span', 'link-preview-body');
+  var title = el('strong', 'link-preview-title', parsed.hostname);
+  var description = el('span', 'link-preview-description', '미리보기 불러오는 중');
+  var domain = el('span', 'link-preview-domain', parsed.hostname);
+  body.appendChild(title); body.appendChild(description); body.appendChild(domain);
+  card.appendChild(image); card.appendChild(body);
+  container.appendChild(card);
+  getLinkPreview(url).then(function (data) {
+    if (!card.isConnected) return;
+    if (data) {
+      title.textContent = data.title || parsed.hostname;
+      description.textContent = data.description || url;
+      domain.textContent = data.publisher || parsed.hostname;
+      if (data.image) {
+        image.src = data.image;
+        image.hidden = false;
+        image.addEventListener('error', function () { image.hidden = true; }, { once: true });
+      }
+    } else {
+      title.textContent = parsed.hostname;
+      description.textContent = '링크를 열어 미리보기 확인';
+      domain.textContent = url;
+    }
+  });
+}
+async function loadReplyTargets(messages) {
+  var list = (messages || []).filter(function (m) { return m && m.reply_to && !m._replyTarget; });
+  if (!list.length) return;
+  var conversationId = list[0].conversation_id;
+  var ids = [];
+  list.forEach(function (m) {
+    if (m.conversation_id === conversationId && !replyTargetsById.has(m.reply_to) && ids.indexOf(m.reply_to) < 0) ids.push(m.reply_to);
+  });
+  if (!ids.length) return;
+  var r = await sb.from('messages')
+    .select('id,seq,conversation_id,sender_id,content,message_type,storage_path,mime_type,file_size,created_at')
+    .eq('conversation_id', conversationId).in('id', ids);
+  if (r.error || !r.data) return;
+  (r.data || []).forEach(function (m) { replyTargetsById.set(m.id, m); });
+  await signMany(r.data);
+}
+function replyMediaSource(message) {
+  if (!message) return '';
+  if (message.message_type === 'gif') return isGiphyMediaUrl(message.content) ? message.content : '';
+  if (message.message_type === 'image') return message._blob || urlOf(message.storage_path) || '';
+  return '';
+}
+function appendReplyMediaPreview(target, message, compact) {
+  var kind = message.message_type === 'gif' ? 'GIF' : '사진';
+  var src = replyMediaSource(message);
+  var box = el('span', compact ? 'reply-compose-media' : 'reply-quote-media');
+  if (src) {
+    var image = el('img', compact ? 'reply-compose-thumb' : 'reply-quote-thumb');
+    image.src = src; image.alt = kind; image.loading = 'lazy'; image.decoding = 'async';
+    image.referrerPolicy = 'no-referrer';
+    box.appendChild(image);
+  } else {
+    box.appendChild(el('span', 'reply-media-placeholder', kind));
+  }
+  box.appendChild(el('span', 'reply-media-label', kind + '에 답장'));
+  if (src && !compact) {
+    box.addEventListener('click', function (event) {
+      event.stopPropagation();
+      openLb(src);
+    });
+    box.title = kind + ' 원본 보기';
+  }
+  target.appendChild(box);
+}
 function setReplyInput(m) {
   if (!m || !m.seq) return hint('전송이 완료된 메시지에만 답글을 달 수 있습니다.');
   replyTarget = m;
-  var c = convs.get(m.conversation_id);
-  var preview = m.message_type === 'image' ? '사진' : m.message_type === 'gif' ? 'GIF' : m.message_type === 'audio' ? '음성 메시지' : String(m.content || '').replace(/\s+/g, ' ').trim();
-  $('replyText').textContent = nameOf(c, m.sender_id) + ': ' + preview.slice(0, 90);
+  var c = convs.get(m.conversation_id), label = $('replyText');
+  label.replaceChildren();
+  var info = el('span', 'reply-compose-info');
+  info.appendChild(el('strong', 'reply-compose-name', nameOf(c, m.sender_id)));
+  if (m.message_type === 'image' || m.message_type === 'gif') {
+    appendReplyMediaPreview(label, m, true);
+  } else {
+    var preview = m.message_type === 'audio' ? '음성 메시지' : String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    info.appendChild(el('span', 'reply-compose-caption', preview));
+  }
+  label.appendChild(info);
   $('replying').hidden = false;
   hideMentionMenu();
   inp.focus();
@@ -564,7 +719,7 @@ function clearReplyInput() {
   replyTarget = null;
   var box = $('replying'), label = $('replyText');
   if (box) box.hidden = true;
-  if (label) label.textContent = '';
+  if (label) label.replaceChildren();
 }
 function hideMentionMenu() {
   var menu = $('mentionMenu');
@@ -618,10 +773,16 @@ function addEntry(m) {
   if (!mine && c && ((c.type === 'open' || c.type === 'group') || adminIds.has(m.sender_id))) {
     sn = el('div', 'sn'); setAdminName(sn, m.sender_id, nameOf(c, m.sender_id)); col.appendChild(sn);
   }
-  if (m.reply_to && m.reply_preview) {
+  if (m.reply_to) {
     var quote = el('div', 'reply-quote');
-    quote.appendChild(el('span', 'reply-quote-name', nameOf(c, m.reply_sender_id)));
-    quote.appendChild(el('span', 'reply-quote-text', m.reply_preview));
+    var original = m._replyTarget || replyTargetsById.get(m.reply_to) || (shown.get(m.reply_to) && shown.get(m.reply_to).m);
+    quote.appendChild(el('span', 'reply-quote-name', nameOf(c, m.reply_sender_id || (original && original.sender_id))));
+    if (original && (original.message_type === 'image' || original.message_type === 'gif')) {
+      appendReplyMediaPreview(quote, original, false);
+    } else {
+      var quoteText = m.reply_preview || (original ? String(original.content || '').replace(/\s+/g, ' ').trim() : '메시지');
+      quote.appendChild(el('span', 'reply-quote-text', quoteText));
+    }
     col.appendChild(quote);
   }
   var b = el('div', 'b'), audioPlayer = null;
@@ -668,11 +829,14 @@ function addEntry(m) {
     if (m._st === 'sending') { pg = el('div', 'pg', '음성 업로드 중…'); b.appendChild(pg); }
   } else renderMessageText(b, m, c);
   col.appendChild(b);
+  renderLinkPreview(col, m);
 
   var actions = el('div', 'message-actions');
   var replyBtn = el('button', 'reply-btn', '답글');
   var pinBtn = el('button', 'pin-btn', '고정');
-  var reactBtn = el('button', 'react-btn', '반응 +');
+  var reactBtn = el('button', 'react-btn', '☺');
+  reactBtn.title = '반응 추가';
+  reactBtn.setAttribute('aria-label', '반응 추가');
   replyBtn.type = 'button'; replyBtn.disabled = !m.seq;
   pinBtn.type = 'button'; pinBtn.disabled = !m.seq;
   pinBtn.addEventListener('click', function () { togglePinMessage(m); });
@@ -681,7 +845,7 @@ function addEntry(m) {
   var picker = el('div', 'emoji-picker');
   picker.hidden = true;
   REACTION_EMOJIS.forEach(function (emoji) {
-    var eb = el('button', null, emoji);
+    var eb = el('button', 'emoji-choice', emoji);
     eb.type = 'button'; eb.title = emoji;
     eb.addEventListener('click', function () {
       picker.hidden = true;
@@ -817,7 +981,7 @@ async function jumpToPinned(pin) {
   if (results[0].error || results[1].error || tok !== loadTok) { hint('고정된 메시지를 불러오지 못했습니다.'); return; }
   var before = results[0].data.reverse();
   var arr = before.concat(results[1].data);
-  await signMany(arr); await loadReactions(arr);
+  await signMany(arr); await loadReplyTargets(arr); await loadReactions(arr);
   if (tok !== loadTok) return;
   shown = new Map();
   var frag = document.createDocumentFragment();
@@ -962,7 +1126,7 @@ function newMsg(type) {
   return { id: uuid(), seq: null, conversation_id: active, sender_id: me.id, content: '', message_type: type,
            storage_path: null, mime_type: null, file_size: null,
            reply_to: target ? target.id : null, reply_sender_id: target ? target.sender_id : null,
-           reply_preview: replyPreview, mention_user_ids: [], created_at: new Date().toISOString(), _st: 'sending' };
+           reply_preview: replyPreview, mention_user_ids: [], created_at: new Date().toISOString(), _st: 'sending', _replyTarget: target || null };
 }
 function sendText() {
   if (!active) return;
@@ -1538,7 +1702,7 @@ function onMsg(m) {
       }
     } else {
       if (!c.members.has(m.sender_id)) scheduleReload();   // 처음 보는 발신자
-      signMany([m]).then(function () { return loadReactions([m]); }).then(function () { appendMsg(m); });
+      signMany([m]).then(function () { return loadReplyTargets([m]); }).then(function () { return loadReactions([m]); }).then(function () { appendMsg(m); });
     }
   }
   if (mine) return;
