@@ -17,44 +17,19 @@
   } catch (e) { document.documentElement.dataset.theme = 'light'; }
 })();
 </script>
-<link rel="stylesheet" href="style.css?v=20261207-skeleton-theme-v2">
+<link id="api" rel="preconnect" href="https://tunrakwqldpcxrtbdeuq.supabase.co" crossorigin>
+<link rel="stylesheet" href="style.css?v=2861e6395e">
+<script defer src="config.js"></script>
+<script defer src="supabase.js?v=ee3be8de19"></script>
+<script defer src="app.js?v=664e54da5a"></script>
 </head>
 <body>
-
-<div id="boot" role="status" aria-label="서고챗 불러오는 중">
-  <aside class="boot-sidebar">
-    <div class="boot-top"><span class="skeleton-block boot-brand"></span><span class="skeleton-block boot-theme"></span></div>
-    <div class="boot-profile">
-      <span class="skeleton-block boot-name"></span>
-      <span class="skeleton-block boot-code"></span>
-    </div>
-    <div class="boot-actions"><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div>
-    <div class="boot-list">
-      <span class="skeleton-block boot-section"></span>
-      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
-      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
-      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
-      <span class="skeleton-block boot-section"></span>
-      <span class="boot-person"><i class="skeleton-block"></i><b class="skeleton-block"></b></span>
-    </div>
-  </aside>
-  <main class="boot-main">
-    <div class="boot-chat-head"><span class="skeleton-block"></span><span class="skeleton-block"></span></div>
-    <div class="boot-messages">
-      <span class="skeleton-block boot-bubble left"></span>
-      <span class="skeleton-block boot-bubble right"></span>
-      <span class="skeleton-block boot-bubble left short"></span>
-      <span class="skeleton-block boot-bubble right"></span>
-    </div>
-    <div class="boot-input"><span class="skeleton-block"></span><i class="skeleton-block"></i></div>
-  </main>
-</div>
 
 <div id="reg" hidden>
   <form id="rf" autocomplete="off">
     <h1>서고챗</h1>
     <input id="nm" maxlength="12" placeholder="이름 (한글+숫자, 12자 이내)" aria-label="이름" autocomplete="nickname">
-    <button id="go" class="pri" type="submit">시작</button>
+    <button id="go" class="pri" type="submit" disabled>시작</button>
     <p id="rs"></p>
   </form>
 </div>
@@ -115,10 +90,12 @@
         <span>친구 목록</span><span class="section-arrow" aria-hidden="true">⌄</span>
       </button>
       <div id="listSkeleton" class="skeleton-list" hidden aria-hidden="true">
-        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
-        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
-        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
-        <div class="skeleton-list-row"><i class="skeleton-block"></i><span><b class="skeleton-block"></b><em class="skeleton-block"></em></span></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:38%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:30%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:46%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:34%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:42%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
+        <div class="fr skeleton-row"><div class="info"><span class="skeleton-block" style="width:28%"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></div></div>
       </div>
       <ul id="fl"></ul>
       <button id="rh" class="section-toggle" type="button" aria-expanded="true" aria-controls="rl" hidden>
@@ -173,6 +150,21 @@
   </main>
 </div>
 
+<script>
+/* 스크립트를 내려받는 동안에도 실제 화면을 먼저 보여 준다. 로그인한 적이 있으면 앱, 없으면 이름 입력. */
+(function () {
+  var g = function (id) { return document.getElementById(id); }, me = null;
+  try { me = JSON.parse(localStorage.getItem('pm_me')); } catch (e) {}
+  if (!me || !me.id || !me.name || !me.code) { g('reg').hidden = false; return; }
+  g('myn').textContent = me.name;
+  g('myc').textContent = me.code;
+  g('nt').textContent = '서버 연결 중…';
+  g('listSkeleton').hidden = false;
+  g('app').inert = true;
+  g('app').hidden = false;
+})();
+</script>
+
 <div id="toast" hidden></div>
 <div id="lb" hidden><img alt="사진"></div>
 <div id="gifPicker" hidden role="dialog" aria-modal="true" aria-label="GIF 검색">
@@ -184,9 +176,5 @@
     <div class="gif-foot"><a href="https://giphy.com" target="_blank" rel="noopener noreferrer">Powered by GIPHY</a><button id="gifMore" type="button" hidden>더 보기</button></div>
   </section>
 </div>
-
-<script src="config.js"></script>
-<script src="supabase.js"></script>
-<script src="app.js?v=20261207-skeleton-theme-v2"></script>
 </body>
 </html>

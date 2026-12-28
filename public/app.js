@@ -55,33 +55,35 @@ function initTheme() {
   }
 }
 function skeletonBlock(cls) { return el('span', 'skeleton-block' + (cls ? ' ' + cls : '')); }
-function makeMessageSkeleton(side, width) {
-  var row = el('div', 'm skeleton-message' + (side === 'right' ? ' me' : ''));
+// 실제 말풍선과 같은 클래스(.m/.col/.b)를 그대로 써서, 메시지가 도착해도 위치와 간격이 바뀌지 않는다.
+// [내 메시지 여부, 너비(px), 줄 수]
+var SKELETON_ROWS = [[0, 148, 1], [0, 236, 2], [1, 124, 1], [0, 92, 1], [1, 208, 1], [0, 264, 1], [0, 116, 1], [1, 78, 1], [0, 188, 2], [1, 160, 1]];
+function makeMessageSkeleton(spec, named) {
+  var mine = !!spec[0];
+  var row = el('div', 'm skeleton-message' + (mine ? ' me' : ''));
   var col = el('div', 'col');
-  if (side !== 'right') col.appendChild(skeletonBlock('skeleton-name'));
-  var bubble = skeletonBlock('skeleton-bubble');
-  bubble.style.width = width || '190px';
-  bubble.style.height = side === 'right' ? '42px' : '48px';
-  col.appendChild(bubble); row.appendChild(col);
+  if (!mine && named) col.appendChild(skeletonBlock('skeleton-name'));
+  var bubble = el('div', 'b skeleton-bubble');
+  bubble.style.width = spec[1] + 'px';
+  bubble.style.height = (12 + 21 * spec[2]) + 'px';
+  col.appendChild(bubble);
+  col.appendChild(el('div', 'skeleton-actions'));
+  row.appendChild(col);
   return row;
 }
-function showMessageSkeleton(count) {
-  msEl.setAttribute('aria-busy', 'true');
-  msEl.replaceChildren();
-  var frag = document.createDocumentFragment();
-  var rows = [['left','190px'],['right','150px'],['left','238px'],['right','176px'],['left','165px']];
-  for (var i = 0; i < Math.min(count || rows.length, rows.length); i++) {
-    frag.appendChild(makeMessageSkeleton(rows[i][0], rows[i][1]));
-  }
-  msEl.appendChild(frag);
-}
-function makeOlderSkeleton() {
-  var wrap = el('div', 'older-skeleton');
+function makeSkeletonGroup(cls, count, named) {
+  var wrap = el('div', cls);
   wrap.setAttribute('aria-hidden', 'true');
-  wrap.appendChild(makeMessageSkeleton('left', '180px'));
-  wrap.appendChild(makeMessageSkeleton('right', '132px'));
+  for (var i = 0; i < count; i++) wrap.appendChild(makeMessageSkeleton(SKELETON_ROWS[i % SKELETON_ROWS.length], named));
   return wrap;
 }
+function showMessageSkeleton(named) {
+  msEl.setAttribute('aria-busy', 'true');
+  // 화면 높이만큼만 만든다. 아래쪽부터 채워지므로 실제 대화와 같은 자리에 보인다.
+  var count = Math.min(16, Math.ceil((msEl.clientHeight || 600) / 74) + 1);
+  msEl.replaceChildren(makeSkeletonGroup('message-skeletons', count, named));
+}
+function makeOlderSkeleton(named) { return makeSkeletonGroup('older-skeleton', 2, named); }
 function removeSkeleton(node) { if (node && node.parentNode) node.parentNode.removeChild(node); }
 function setButtonBusy(button, busy) {
   if (!button) return;
@@ -108,7 +110,8 @@ var pendingOpen = null, panelOpen = false;
 var msEl, inp;
 var voiceRecorder = null, voiceStream = null, voiceParts = [], voiceMime = '', voiceStartedAt = 0, voiceTimer = null, voiceLimitTimer = null, voiceCancelled = false, voiceStarting = false, voiceConversationId = null;
 var reactionsByMessage = new Map(), replyTarget = null;
-var conversationPins = [], loadedEventIds = new Set();
+var conversationPins = [], conversationEvents = [], loadedEventIds = new Set();
+var openPicker = null;            // 열려 있는 이모지 선택창 {box, btn}
 var REACTION_EMOJIS = ['👍','❤️','😂','😮','😢','🎉','😡'];
 var adminIds = new Set();
 var listSections = { friends: true, openRooms: true };
@@ -196,7 +199,7 @@ function convItem(c) {
   li.appendChild(x);
   li.addEventListener('click', function () { openChat(c.id); });
   fre[c.id] = { li: li, bd: bd };
-  setBadge(c);
+  paintBadge(c);
   return li;
 }
 function codeRoomItem(c) {
@@ -209,7 +212,7 @@ function codeRoomItem(c) {
   li.appendChild(bd);
   li.addEventListener('click', function () { openChat(c.id); });
   fre[c.id] = { li: li, bd: bd };
-  setBadge(c);
+  paintBadge(c);
   return li;
 }
 function openRoomItem(room, index) {
@@ -265,10 +268,15 @@ function renderLists() {
   renderOpenRooms();
   updateTitle();
 }
-function setBadge(c) {
+function paintBadge(c) {
   var e = fre[c.id];
   if (e) { e.bd.textContent = c.unread > 99 ? '99+' : c.unread; e.bd.hidden = !c.unread; }
-  updateTitle();
+}
+function setBadge(c) { paintBadge(c); updateTitle(); }
+function bumpConv(c) {            // 새 메시지가 온 방만 맨 위로 옮긴다 (목록 전체를 다시 그리지 않는다)
+  if (c.type === 'open') return;  // 오픈채팅 순서는 서버가 정한다
+  var e = fre[c.id], list = e && e.li.parentNode;
+  if (list && list.firstChild !== e.li) list.insertBefore(e.li, list.firstChild);
 }
 function updateTitle() {
   var n = 0;
@@ -298,6 +306,7 @@ function setNet(ok, text) {
 
 /* ---------- 데이터 로딩 ---------- */
 var loadP = null, again = false, rlT = null, failN = 0, pendingRead = null;
+var lastLoadAt = 0;
 function scheduleReload() { clearTimeout(rlT); rlT = setTimeout(reload, 300); }
 function reload() {
   if (loadP) { again = true; return loadP; }
@@ -317,9 +326,19 @@ function reload() {
   return loadP;
 }
 async function loadAll() {
-  var admins = await sb.rpc('list_admin_ids');
-  if (admins.error) throw admins.error;
-  adminIds = new Set((admins.data || []).map(String));
+  // 서로 의존하지 않는 요청은 한 번에 보낸다. (이전: 순서대로 3단계 → 지금: 2단계)
+  var first = await Promise.all([
+    sb.rpc('list_admin_ids'),
+    sb.from('conversation_members')
+      .select('conversation_id,conversations(id,type,name,owner_id,room_code)')
+      .eq('user_id', me.id).is('left_at', null),
+    sb.from('friendships').select('id,requester:profiles!friendships_requester_id_fkey(username,user_code)')
+      .eq('receiver_id', me.id).eq('status', 'pending').order('created_at'),
+    sb.rpc('conversation_summary'),
+    sb.rpc('list_open_rooms')
+  ]);
+  for (var i = 0; i < first.length; i++) if (first[i].error) throw first[i].error;
+  adminIds = new Set((first[0].data || []).map(String));
 
   var mine;
   if (isAdmin()) {
@@ -328,25 +347,14 @@ async function loadAll() {
     mine = (allRooms.data || []).map(function (c) {
       return { conversation_id: c.id, conversations: c };
     });
-  } else {
-    var r1 = await sb.from('conversation_members')
-      .select('conversation_id,conversations(id,type,name,owner_id,room_code)')
-      .eq('user_id', me.id).is('left_at', null);
-    if (r1.error) throw r1.error;
-    mine = r1.data.filter(function (x) { return x.conversations; });
-  }
+  } else mine = first[1].data.filter(function (x) { return x.conversations; });
 
   var ids = mine.map(function (x) { return x.conversation_id; });
-  var res = await Promise.all([
-    ids.length
-      ? sb.from('conversation_members').select('conversation_id,user_id,last_read_seq,left_at,profiles(username,user_code)').in('conversation_id', ids)
-      : Promise.resolve({ data: [] }),
-    sb.from('friendships').select('id,requester:profiles!friendships_requester_id_fkey(username,user_code)')
-      .eq('receiver_id', me.id).eq('status', 'pending').order('created_at'),
-    sb.rpc('conversation_summary'),
-    sb.rpc('list_open_rooms')
-  ]);
-  for (var i = 0; i < res.length; i++) if (res[i].error) throw res[i].error;
+  var members = ids.length
+    ? await sb.from('conversation_members').select('conversation_id,user_id,last_read_seq,left_at,profiles(username,user_code)').in('conversation_id', ids)
+    : { data: [] };
+  if (members.error) throw members.error;
+  var res = [members, first[2], first[3], first[4]];
   setAdminName($('myn'), me.id, me.name);
 
   var next = new Map();
@@ -370,6 +378,7 @@ async function loadAll() {
     return { id: r.id, name: r.requester ? r.requester.username : '알 수 없음', code: r.requester ? r.requester.user_code : '' };
   });
 
+  lastLoadAt = Date.now(); listDirty = false;
   setNet(true);
   if ($('listSkeleton')) $('listSkeleton').hidden = true;
   if (active && !convs.has(active)) showList();
@@ -429,7 +438,19 @@ function renderPanel() {
   });
   box.replaceChildren(head, ul);
 }
+function releaseSentBlobs() {     // 이미 전송된 사진의 원본(최대 10MB)을 메모리에서 놓아준다
+  shown.forEach(function (en) {
+    var m = en.m;
+    if (m._blob && !outbox.has(m.id)) { URL.revokeObjectURL(m._blob); m._blob = null; }
+  });
+}
+function toBottom() { msEl.scrollTop = msEl.scrollHeight; }
+function firstSeqEntry() {
+  for (var e = msEl.firstElementChild; e; e = e.nextElementSibling) if (e.dataset.seq) return e;
+  return null;
+}
 function showList() {
+  releaseSentBlobs();
   active = null; loadTok++; firstLoading = false; queued = [];
   $('app').dataset.v = 'list';
   $('chat').hidden = true;
@@ -458,18 +479,18 @@ function openChat(id) {
   $('lv').textContent = c.type === 'direct' ? '대화 삭제' : ((c.owner === me.id || isAdmin()) ? '방 삭제' : '나가기');
   updateHeader();
   hint('');
-  shown = new Map(); queued = [];
-  conversationPins = [];
+  releaseSentBlobs();
+  shown = new Map(); queued = []; openPicker = null;
+  conversationPins = []; conversationEvents = [];
   loadedEventIds = new Set();
-  showMessageSkeleton(5);
-  $('pins').replaceChildren();
-  $('pins').appendChild(skeletonBlock('pin-skeleton-chip'));
-  $('pins').setAttribute('aria-busy', 'true');
-  $('pins').hidden = false;
+  showMessageSkeleton(isRoom);
+  $('pins').replaceChildren();     // 고정 메시지가 없는 방이 많으므로 미리 자리를 잡지 않는다 (화면 밀림 방지)
+  $('pins').hidden = true;
   hasMore = false; stick = true; firstLoading = true;
   var token = ++loadTok;
   loadLatest(id, token);
   loadPins(id, token);
+  loadConversationEvents(id, token);
   if (!isMobile()) inp.focus();
 }
 async function loadLatest(id, tok) {
@@ -482,10 +503,8 @@ async function loadLatest(id, tok) {
   }
   var full = r.data.length === PAGE;
   var arr = r.data.reverse();
-  await signMany(arr);
-  await loadReplyTargets(arr);
-  await loadReactions(arr);
-  if (tok !== loadTok) return;
+  // 글자부터 바로 그리고, 사진 주소·답글 원본·반응은 동시에 불러와 채운다.
+  hydrate(arr).then(function () { if (tok === loadTok) { refreshQuotes(arr); if (stick) toBottom(); } });
   var frag = document.createDocumentFragment();
   arr.forEach(function (m) { if (!shown.has(m.id)) frag.appendChild(addEntry(m)); });
   msEl.replaceChildren(frag);
@@ -497,23 +516,26 @@ async function loadLatest(id, tok) {
   q.forEach(appendMsg);
   outbox.forEach(function (m) { if (m.conversation_id === id) appendMsg(m); });   // 아직 못 보낸 메시지도 다시 표시
   msEl.scrollTop = msEl.scrollHeight; stick = true;
-  await loadConversationEvents(id, tok);
-  await loadPins(id, tok);
+  renderEvents();
+  if (conversationPins.length) shown.forEach(updatePinButton);
+  toBottom();
   scheduleRead();
   var current = convs.get(id);
   // 방에서는 첫 진입 시 최근 30개만 보여 주고, 위쪽 과거 기록은 사용자가 직접 올릴 때만 조회한다.
   if (hasMore && msEl.scrollHeight <= msEl.clientHeight && (!current || current.type === 'direct')) loadOlder();
 }
+function hydrate(arr) { return Promise.all([signMany(arr), loadReplyTargets(arr), loadReactions(arr)]); }
 async function loadOlder() {
   if (loadingOld || !hasMore || firstLoading || !active) return;
-  var first = msEl.firstElementChild, fs = first && Number(first.dataset.seq);
+  var first = firstSeqEntry(), fs = first && Number(first.dataset.seq);
   if (!fs) return;
   loadingOld = true;
   var id = active, tok = loadTok;
-  var skeleton = makeOlderSkeleton();
+  var current = convs.get(id);
+  var skeleton = makeOlderSkeleton(!!current && current.type !== 'direct');
   msEl.insertBefore(skeleton, msEl.firstChild);
   var r = await sb.from('messages').select(COLS).eq('conversation_id', id).lt('seq', fs).order('seq', { ascending: false }).limit(PAGE);
-  if (!r.error) { await signMany(r.data); await loadReplyTargets(r.data); await loadReactions(r.data); }
+  if (!r.error) await hydrate(r.data);
   removeSkeleton(skeleton);
   loadingOld = false;
   if (tok !== loadTok) return;
@@ -524,6 +546,7 @@ async function loadOlder() {
   var frag = document.createDocumentFragment();
   arr.forEach(function (m) { if (!shown.has(m.id)) frag.appendChild(addEntry(m)); });
   msEl.insertBefore(frag, msEl.firstChild);
+  renderEvents();
   msEl.scrollTop = t + (msEl.scrollHeight - h);
   if (hasMore && msEl.scrollHeight <= msEl.clientHeight) loadOlder();
 }
@@ -554,15 +577,16 @@ function loadReactions(messages) {
       });
     });
 }
-function loadReactionForMessage(id) {
-  if (!id) return Promise.resolve();
-  return sb.from('message_reactions').select('message_id,user_id,emoji').eq('message_id', id)
-    .then(function (res) {
-      if (res.error) return;
-      reactionsByMessage.set(id, res.data || []);
-      var en = shown.get(id);
-      if (en) renderReactionBar(en);
-    });
+function applyReaction(row, added) {   // 바뀐 반응 하나만 반영한다 (서버에 다시 묻지 않는다)
+  var list = (reactionsByMessage.get(row.message_id) || []).filter(function (x) {
+    return x.user_id !== row.user_id || x.emoji !== row.emoji;
+  });
+  if (added) list.push({ message_id: row.message_id, user_id: row.user_id, emoji: row.emoji });
+  reactionsByMessage.set(row.message_id, list);
+  var en = shown.get(row.message_id);
+  if (!en) return;
+  renderReactionBar(en);
+  if (stick) toBottom();
 }
 function renderReactionBar(en) {
   if (!en || !en.reactionRow) return;
@@ -589,7 +613,7 @@ async function toggleReaction(en, emoji) {
     : await sb.from('message_reactions').insert({ conversation_id: m.conversation_id, message_id: m.id, user_id: me.id, emoji: emoji });
   en.reactionBusy = false;
   if (result.error && result.error.code !== '23505') { hint('이모지 반응을 저장하지 못했습니다.'); return; }
-  await loadReactionForMessage(m.id);
+  applyReaction({ message_id: m.id, user_id: me.id, emoji: emoji }, !exists);
 }
 function renderMessageText(target, m, c) {
   var content = String(m.content || ''), ids = new Set(m.mention_user_ids || []);
@@ -731,6 +755,7 @@ function renderLinkPreview(container, message) {
       domain.textContent = url;
     }
     card.setAttribute('aria-busy', 'false');
+    if (stick) toBottom();
   });
 }
 async function loadReplyTargets(messages) {
@@ -846,6 +871,40 @@ function updateMentionMenu() {
   });
   menu.hidden = false;
 }
+function fillQuote(quote, m, c) {
+  var original = m._replyTarget || replyTargetsById.get(m.reply_to) || (shown.get(m.reply_to) && shown.get(m.reply_to).m);
+  quote.replaceChildren(el('span', 'reply-quote-name', nameOf(c, m.reply_sender_id || (original && original.sender_id))));
+  if (original && (original.message_type === 'image' || original.message_type === 'gif')) {
+    appendReplyMediaPreview(quote, original, false);
+  } else {
+    var quoteText = m.reply_preview || (original ? String(original.content || '').replace(/\s+/g, ' ').trim() : '메시지');
+    quote.appendChild(el('span', 'reply-quote-text', quoteText));
+  }
+}
+function refreshQuotes(arr) {     // 답글 원본이 늦게 도착한 경우 인용 부분만 다시 그린다
+  arr.forEach(function (m) {
+    var en = m.reply_to && shown.get(m.id), target = en && replyTargetsById.get(m.reply_to);
+    if (target && !m._replyTarget) fillQuote(en.el.querySelector('.reply-quote'), m, convs.get(m.conversation_id));
+  });
+}
+function closePicker() {
+  if (!openPicker) return;
+  openPicker.box.remove(); openPicker = null;
+}
+function togglePicker(en, btn) {  // 이모지 버튼 7개는 눌렀을 때만 만든다
+  var same = openPicker && openPicker.btn === btn;
+  closePicker();
+  if (same) return;
+  var box = el('div', 'emoji-picker');
+  REACTION_EMOJIS.forEach(function (emoji) {
+    var eb = el('button', 'emoji-choice', emoji);
+    eb.type = 'button'; eb.title = emoji;
+    eb.addEventListener('click', function () { closePicker(); toggleReaction(en, emoji); });
+    box.appendChild(eb);
+  });
+  btn.parentNode.insertBefore(box, btn.nextSibling);
+  openPicker = { box: box, btn: btn };
+}
 function addEntry(m) {
   var c = convs.get(m.conversation_id);
   var mine = m.sender_id === me.id;
@@ -858,14 +917,7 @@ function addEntry(m) {
   }
   if (m.reply_to) {
     var quote = el('div', 'reply-quote');
-    var original = m._replyTarget || replyTargetsById.get(m.reply_to) || (shown.get(m.reply_to) && shown.get(m.reply_to).m);
-    quote.appendChild(el('span', 'reply-quote-name', nameOf(c, m.reply_sender_id || (original && original.sender_id))));
-    if (original && (original.message_type === 'image' || original.message_type === 'gif')) {
-      appendReplyMediaPreview(quote, original, false);
-    } else {
-      var quoteText = m.reply_preview || (original ? String(original.content || '').replace(/\s+/g, ' ').trim() : '메시지');
-      quote.appendChild(el('span', 'reply-quote-text', quoteText));
-    }
+    fillQuote(quote, m, c);
     col.appendChild(quote);
   }
   var b = el('div', 'b'), audioPlayer = null;
@@ -929,19 +981,8 @@ function addEntry(m) {
   pinBtn.addEventListener('click', function () { togglePinMessage(m); });
   reactBtn.type = 'button';
   replyBtn.addEventListener('click', function () { setReplyInput(m); });
-  var picker = el('div', 'emoji-picker');
-  picker.hidden = true;
-  REACTION_EMOJIS.forEach(function (emoji) {
-    var eb = el('button', 'emoji-choice', emoji);
-    eb.type = 'button'; eb.title = emoji;
-    eb.addEventListener('click', function () {
-      picker.hidden = true;
-      toggleReaction(en, emoji);
-    });
-    picker.appendChild(eb);
-  });
-  reactBtn.addEventListener('click', function () { picker.hidden = !picker.hidden; });
-  actions.appendChild(replyBtn); actions.appendChild(pinBtn); actions.appendChild(reactBtn); actions.appendChild(picker);
+  reactBtn.addEventListener('click', function () { togglePicker(en, reactBtn); });
+  actions.appendChild(replyBtn); actions.appendChild(pinBtn); actions.appendChild(reactBtn);
   if (isAdmin() && m.seq) {
     var delBtn = el('button', 'admin-delete-btn', '삭제');
     delBtn.type = 'button';
@@ -958,7 +999,7 @@ function addEntry(m) {
   rt.type = 'button'; rt.hidden = true;
   meta.appendChild(u); meta.appendChild(rt); meta.appendChild(t);
   d.appendChild(col); d.appendChild(meta);
-  var en = { m: m, el: d, sn: sn, u: u, rt: rt, t: t, pg: pg, audioPlayer: audioPlayer, reactionRow: reactionRow, picker: picker, replyBtn: replyBtn, pinBtn: pinBtn };
+  var en = { m: m, el: d, sn: sn, u: u, rt: rt, t: t, pg: pg, audioPlayer: audioPlayer, reactionRow: reactionRow, replyBtn: replyBtn, pinBtn: pinBtn };
   rt.addEventListener('click', function () { retry(en.m); });
   shown.set(m.id, en);
   renderReactionBar(en);
@@ -987,6 +1028,10 @@ function paintNum(en) {           // 읽음 숫자: 안 읽은 사람이 없으�
 }
 function refreshNums() {
   shown.forEach(function (en) { if (!en.m._st || en.m._st === 'sent') paintNum(en); });
+}
+var numsT = null;
+function scheduleNums() {         // 여러 명이 동시에 읽어도 한 번만 다시 계산한다
+  if (!numsT) numsT = setTimeout(function () { numsT = null; refreshNums(); }, 150);
 }
 function refreshNames() {
   shown.forEach(function (en) {
@@ -1033,7 +1078,7 @@ async function loadPins(id, tok) {
     .select('id,conversation_id,message_id,pinned_by,created_at')
     .eq('conversation_id', id).order('created_at', { ascending: false }).limit(20);
   if (r.error || tok !== loadTok) {
-    if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; $('pins').setAttribute('aria-busy', 'false'); }
+    if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
     return;
   }
   var ids = r.data.map(function (p) { return p.message_id; });
@@ -1043,15 +1088,15 @@ async function loadPins(id, tok) {
       .select('id,seq,sender_id,content,message_type,created_at')
       .in('id', ids).eq('conversation_id', id);
     if (m.error || tok !== loadTok) {
-      if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; $('pins').setAttribute('aria-busy', 'false'); }
+      if (tok === loadTok) { $('pins').replaceChildren(); $('pins').hidden = true; }
       return;
     }
     (m.data || []).forEach(function (x) { messageMap.set(x.id, x); });
   }
   conversationPins = r.data.filter(function (p) { return messageMap.has(p.message_id); })
     .map(function (p) { p.message = messageMap.get(p.message_id); return p; });
-  $('pins').setAttribute('aria-busy', 'false');
   renderPins();
+  if (stick && !firstLoading) toBottom();
 }
 async function togglePinMessage(message) {
   if (!active || !message || !message.id) return;
@@ -1063,6 +1108,14 @@ async function togglePinMessage(message) {
 }
 async function jumpToPinned(pin) {
   if (!active || !pin) return;
+  msEl.querySelectorAll('.pinned-focus').forEach(function (e) { e.classList.remove('pinned-focus'); });
+  var here = shown.get(pin.message_id);
+  if (here) {                     // 이미 화면에 있으면 서버에 묻지 않고 바로 이동한다
+    stick = false;
+    here.el.classList.add('pinned-focus');
+    here.el.scrollIntoView({ block: 'center' });
+    return;
+  }
   var id = active, tok = loadTok;
   var target = await sb.from('messages').select(COLS)
     .eq('id', pin.message_id).eq('conversation_id', id).maybeSingle();
@@ -1075,9 +1128,10 @@ async function jumpToPinned(pin) {
   if (results[0].error || results[1].error || tok !== loadTok) { hint('고정된 메시지를 불러오지 못했습니다.'); return; }
   var before = results[0].data.reverse();
   var arr = before.concat(results[1].data);
-  await signMany(arr); await loadReplyTargets(arr); await loadReactions(arr);
+  await hydrate(arr);
   if (tok !== loadTok) return;
-  shown = new Map();
+  releaseSentBlobs();
+  shown = new Map(); loadedEventIds = new Set(); openPicker = null;
   var frag = document.createDocumentFragment();
   arr.forEach(function (m) { frag.appendChild(addEntry(m)); });
   msEl.replaceChildren(frag);
@@ -1088,19 +1142,18 @@ async function jumpToPinned(pin) {
     entry.el.classList.add('pinned-focus');
     entry.el.scrollIntoView({ block: 'center' });
   }
-  await loadConversationEvents(id, tok);
+  renderEvents();
 }
 function insertTimelineEntry(node, timestamp) {
-  var time = Date.parse(timestamp || '');
-  var children = msEl.children;
-  for (var i = 0; i < children.length; i++) {
-    var childTime = Date.parse(children[i].dataset.createdAt || '');
-    if (Number.isFinite(time) && Number.isFinite(childTime) && childTime > time) {
-      msEl.insertBefore(node, children[i]);
-      return;
+  var time = Date.parse(timestamp || ''), before = null;
+  if (Number.isFinite(time)) {    // 최신 쪽이 대부분이므로 아래에서부터 자리를 찾는다
+    for (var e = msEl.lastElementChild; e; e = e.previousElementSibling) {
+      var t = Date.parse(e.dataset.createdAt || '');
+      if (Number.isFinite(t) && t <= time) break;
+      if (Number.isFinite(t)) before = e;
     }
   }
-  msEl.appendChild(node);
+  msEl.insertBefore(node, before);
 }
 function renderConversationEvent(event, followLatest) {
   if (!event || loadedEventIds.has(event.id)) return;
@@ -1123,51 +1176,80 @@ async function loadConversationEvents(id, tok) {
   if (!id) return;
   var r = await sb.from('conversation_events')
     .select('id,conversation_id,actor_id,target_id,event_type,created_at')
-    .eq('conversation_id', id).order('created_at', { ascending: true }).limit(50);
+    .eq('conversation_id', id).order('created_at', { ascending: false }).limit(50);
   if (r.error || tok !== loadTok || active !== id) return;
-  (r.data || []).forEach(renderConversationEvent);
+  conversationEvents = (r.data || []).reverse();
+  renderEvents();
+}
+function renderEvents() {
+  if (firstLoading || !conversationEvents.length) return;
+  // 아직 불러오지 않은 과거 구간의 알림은 이전 메시지를 불러올 때 함께 표시한다.
+  var first = firstSeqEntry(), oldest = hasMore && first ? ts(first.dataset.createdAt) : 0;
+  conversationEvents.forEach(function (event) {
+    if (ts(event.created_at) >= oldest) renderConversationEvent(event, false);
+  });
+  if (stick) toBottom();
 }
 function appendMsg(m) {
   if (m.conversation_id !== active) return;
   if (firstLoading) { queued.push(m); return; }
   if (shown.has(m.id)) return;
   var go = stick || m.sender_id === me.id;
+  var empty = msEl.querySelector('.chat-empty');
+  if (empty) empty.remove();
   msEl.appendChild(addEntry(m));
   while (msEl.childElementCount > DOM_CAP) {
     var f = msEl.firstElementChild;
-    shown.delete(f.dataset.id); msEl.removeChild(f); hasMore = true;
+    shown.delete(f.dataset.id); reactionsByMessage.delete(f.dataset.id); msEl.removeChild(f); hasMore = true;
   }
   if (go) { msEl.scrollTop = msEl.scrollHeight; stick = true; }
 }
 
 /* ---------- Signed URL / 사진 보기 ---------- */
 function urlOf(p) { var e = urls.get(p); return e && e.exp > Date.now() + 60000 ? e.u : null; }
-async function signAudioMany(arr) {
-  var need = [];
-  arr.forEach(function (m) {
-    var cached = audioUrls.get(m.storage_path);
-    if (m.message_type === 'audio' && m.storage_path && !m._audioBlob &&
-        (!cached || cached.exp <= Date.now() + 60000) && need.indexOf(m.storage_path) < 0) need.push(m.storage_path);
-  });
-  if (!need.length) return;
-  var r = await sb.storage.from(AUDIO_BUCKET).createSignedUrls(need, 3600);
-  if (r.error || !r.data) return;
-  r.data.forEach(function (x) {
-    if (x.signedUrl && x.path) audioUrls.set(x.path, { u: x.signedUrl, exp: Date.now() + 3600000 });
-  });
+var signing = new Map();          // 요청 중인 경로 -> Promise (같은 파일의 주소를 두 번 요청하지 않는다)
+var URL_STORE = 'sdjchat_image_urls';
+function restoreUrls() {          // 새로고침해도 같은 주소를 써야 브라우저가 받아 둔 사진을 재사용한다
+  try {
+    JSON.parse(sessionStorage.getItem(URL_STORE) || '[]').forEach(function (x) {
+      if (x[1].exp > Date.now() + 60000) urls.set(x[0], x[1]);
+    });
+  } catch (e) {}
 }
-async function signMany(arr) {
-  var need = [];
-  arr.forEach(function (m) {
-    if (m.message_type === 'image' && m.storage_path && !m._blob && !urlOf(m.storage_path) && need.indexOf(m.storage_path) < 0) need.push(m.storage_path);
+function saveUrls() {
+  try { sessionStorage.setItem(URL_STORE, JSON.stringify(Array.from(urls).slice(-100))); } catch (e) {}
+}
+function signPaths(bucket, cache, paths) {
+  var need = [], wait = [];
+  paths.forEach(function (p) {
+    var cached = cache.get(p), key = bucket + '/' + p;
+    if (cached && cached.exp > Date.now() + 60000) return;
+    if (signing.has(key)) wait.push(signing.get(key));
+    else if (need.indexOf(p) < 0) need.push(p);
   });
   if (need.length) {
-    var r = await sb.storage.from(BUCKET).createSignedUrls(need, 3600);
-    if (!r.error && r.data) r.data.forEach(function (x) {
-      if (x.signedUrl && x.path) urls.set(x.path, { u: x.signedUrl, exp: Date.now() + 3600000 });
-    });
+    var done = function () { need.forEach(function (p) { signing.delete(bucket + '/' + p); }); };
+    var request = sb.storage.from(bucket).createSignedUrls(need, 3600).then(function (r) {
+      if (!r.error && r.data) r.data.forEach(function (x) {
+        if (x.signedUrl && x.path) cache.set(x.path, { u: x.signedUrl, exp: Date.now() + 3600000 });
+      });
+      if (cache === urls) saveUrls();
+      done();
+    }, done);
+    need.forEach(function (p) { signing.set(bucket + '/' + p, request); });
+    wait.push(request);
   }
-  await signAudioMany(arr);
+  return Promise.all(wait);
+}
+function signAudioMany(arr) {
+  return signPaths(AUDIO_BUCKET, audioUrls, arr.filter(function (m) {
+    return m.message_type === 'audio' && m.storage_path && !m._audioBlob;
+  }).map(function (m) { return m.storage_path; }));
+}
+function signMany(arr) {
+  return Promise.all([signPaths(BUCKET, urls, arr.filter(function (m) {
+    return m.message_type === 'image' && m.storage_path && !m._blob;
+  }).map(function (m) { return m.storage_path; })), signAudioMany(arr)]);
 }
 function setSrc(im, m) {
   if (m._blob) { im.src = m._blob; return; }
@@ -1272,7 +1354,7 @@ async function post(m) {         // 서버(DB) 저장이 끝난 뒤에만 '전�
   kickPush(m.id);
   en = shown.get(m.id); if (en) paint(en);
   var c = convs.get(m.conversation_id);
-  if (c) { c.lastAt = m.created_at; scheduleRender(); }
+  if (c) { c.lastAt = m.created_at; bumpConv(c); }
   scheduleRead();
 }
 function retryFailed() {
@@ -1333,6 +1415,7 @@ async function putObject(m) {     // XHR 로 올려서 진행률을 얻는다. �
     x.setRequestHeader('apikey', CFG.supabaseAnonKey);
     x.setRequestHeader('Content-Type', m.mime_type);
     x.setRequestHeader('x-upsert', 'false');
+    x.setRequestHeader('cache-control', 'max-age=3600');   // 다시 열 때 사진을 또 내려받지 않도록
     x.timeout = 180000;
     x.upload.onprogress = function (e) {
       if (!e.lengthComputable) return;
@@ -1731,18 +1814,32 @@ function doRead() {
 }
 
 /* ---------- Realtime (연결 1개로 모든 변경 수신) ---------- */
-var openReloadT = null;
-function scheduleOpenRoomsReload() {
+var openReloadT = null, openReloadDue = 0, listDirty = false;
+var OPEN_ROOMS_LAZY_MS = 20000;
+function scheduleOpenRoomsReload(delay) {
+  var wait = delay == null ? 500 : delay, due = Date.now() + wait;
+  if (openReloadT && openReloadDue <= due) return;             // 더 빠른 예약이 이미 있다
   clearTimeout(openReloadT);
+  openReloadDue = due;
   openReloadT = setTimeout(async function () {
+    openReloadT = null;
     if (!sb || !me) return;
+    if (document.hidden) { listDirty = true; return; }          // 안 보이는 탭은 다시 볼 때 갱신한다
     var r = await sb.rpc('list_open_rooms');
-    if (!r.error) { openRooms = r.data || []; renderOpenRooms(); }
-  }, 500);
+    if (!r.error && me) { openRooms = r.data || []; renderOpenRooms(); }
+  }, wait);
 }
-function scheduleRoomReload() {
-  scheduleReload();
-  scheduleOpenRoomsReload();
+// 메시지 수·인원수만 바뀐 경우: 서버에는 최대 20초에 한 번만 묻는다. 여러 기기가 동시에 몰리지 않게 조금씩 어긋나게 한다.
+function refreshOpenRoomsLazily() { scheduleOpenRoomsReload(OPEN_ROOMS_LAZY_MS + Math.random() * 5000); }
+function onConversationUpdate(row) {
+  // 오픈채팅은 메시지가 올 때마다 DB 트리거가 이 행을 갱신하므로, 이름·방장·코드가 바뀐 때만 전체를 다시 불러온다.
+  if (!row || !row.id) return;
+  var c = convs.get(row.id), room = openRooms.find(function (x) { return x.id === row.id; });
+  var changed = c
+    ? c.name !== row.name || c.owner !== row.owner_id || c.room_code !== row.room_code
+    : !room || room.name !== row.name;
+  if (changed) scheduleReload();
+  else if (row.type === 'open') refreshOpenRoomsLazily();
 }
 function startRealtime() {
   if (chan) return;
@@ -1754,16 +1851,19 @@ function startRealtime() {
       if (p.new && p.new.conversation_id === active) renderConversationEvent(p.new, true);
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_pins' }, function (p) {
-      var row = p.new || p.old;
-      if (row && row.conversation_id === active) loadPins(active, loadTok);
+      // 삭제 이벤트는 new 가 빈 객체이고 old 에 기본 키만 올 수 있다.
+      var hit = p.eventType === 'DELETE'
+        ? conversationPins.some(function (x) { return x.id === p.old.id; })
+        : p.new && p.new.conversation_id === active;
+      if (active && hit) loadPins(active, loadTok);
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversation_members' }, function (p) { onMember(p.new); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_members' }, scheduleReload)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'friendships' }, scheduleReload)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'friendships' }, scheduleReload)
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversations' }, scheduleRoomReload)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, scheduleRoomReload)
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'conversations' }, scheduleRoomReload)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversations' }, scheduleReload)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, function (p) { onConversationUpdate(p.new); })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'conversations' }, scheduleReload)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, scheduleReload)
     .subscribe(function (status) {
       if (status === 'SUBSCRIBED') { setNet(true); if (seen) sync(); seen = true; }
@@ -1778,8 +1878,14 @@ function refreshOnlineUsers() {
       if (p && p.user_id) next.add(p.user_id);
     });
   });
+  var before = onlineUsers, changed = false;
   onlineUsers = next;
-  scheduleRender();
+  convs.forEach(function (c) {    // 내 친구의 접속 상태가 바뀐 때만 목록을 다시 그린다
+    if (changed || c.type !== 'direct') return;
+    var o = otherOf(c);
+    if (o && before.has(o.id) !== next.has(o.id)) changed = true;
+  });
+  if (changed) scheduleRender();
 }
 function startPresence() {
   if (presenceChan || !sb || !me) return;
@@ -1802,8 +1908,8 @@ function onMsg(m) {
   var c = convs.get(m.conversation_id);
   if (!c) { scheduleReload(); return; }
   var mine = m.sender_id === me.id;
-  if (!mine || !c.lastAt || ts(m.created_at) > ts(c.lastAt)) { c.lastAt = m.created_at; scheduleRender(); }
-  if (c.type === 'open') scheduleOpenRoomsReload();
+  if (!mine || !c.lastAt || ts(m.created_at) > ts(c.lastAt)) { c.lastAt = m.created_at; bumpConv(c); }
+  if (c.type === 'open') refreshOpenRoomsLazily();
   if (active === m.conversation_id) {
     var en = shown.get(m.id);
     if (en) {                                          // 내가 보낸 메시지가 돌아온 경우
@@ -1815,7 +1921,8 @@ function onMsg(m) {
       }
     } else {
       if (!c.members.has(m.sender_id)) scheduleReload();   // 처음 보는 발신자
-      signMany([m]).then(function () { return loadReplyTargets([m]); }).then(function () { return loadReactions([m]); }).then(function () { appendMsg(m); });
+      appendMsg(m);                                        // 도착한 순서대로 바로 표시한다
+      if (m.reply_to) loadReplyTargets([m]).then(function () { refreshQuotes([m]); if (stick) toBottom(); });
     }
   }
   if (mine) return;
@@ -1823,9 +1930,10 @@ function onMsg(m) {
   else { c.unread++; setBadge(c); notifyIncoming(c, m); }
 }
 function onReactionChange(payload) {
-  var row = payload && (payload.new || payload.old);
-  if (!row || row.conversation_id !== active || !shown.has(row.message_id)) return;
-  loadReactionForMessage(row.message_id);
+  if (!payload) return;
+  var removed = payload.eventType === 'DELETE', row = removed ? payload.old : payload.new;   // 삭제 때 new 는 빈 객체다
+  if (!row || !shown.has(row.message_id)) return;
+  applyReaction(row, !removed);
 }
 function onMember(r) {
   if (!r) return;
@@ -1839,7 +1947,7 @@ function onMember(r) {
   var other = r.user_id === me.id && seq > mm.seq;       // 다른 기기에서 내가 읽음 처리한 경우
   mm.left = left; mm.seq = Math.max(mm.seq, seq);
   if (other) scheduleReload();
-  if (active === r.conversation_id) refreshNums();       // 상대가 읽으면 숫자가 실시간으로 줄어든다
+  if (active === r.conversation_id) scheduleNums();      // 상대가 읽으면 숫자가 실시간으로 줄어든다
 }
 async function fillGap() {        // 연결이 끊겼던 동안 놓친 메시지 보충
   if (!active || firstLoading) return;
@@ -1850,8 +1958,7 @@ async function fillGap() {        // 연결이 끊겼던 동안 놓친 메시지
     e = lastSeqEntry();
     var r = await sb.from('messages').select(COLS).eq('conversation_id', id).gt('seq', Number(e.dataset.seq)).order('seq', { ascending: true }).limit(100);
     if (tok !== loadTok || r.error) return;
-    await signMany(r.data);
-    await loadReactions(r.data);
+    await hydrate(r.data);
     if (tok !== loadTok) return;
     r.data.forEach(appendMsg);
     if (r.data.length < 100) break;
@@ -1861,6 +1968,10 @@ async function fillGap() {        // 연결이 끊겼던 동안 놓친 메시지
 function sync() {
   if (!sb || !me) return;
   scheduleReload(); fillGap(); retryFailed();
+}
+function onVisible() {            // 탭을 오갈 때마다 전체를 다시 불러오지 않는다
+  scheduleRead(); fillGap(); retryFailed();
+  if (listDirty || !netOk || Date.now() - lastLoadAt > 60000) scheduleReload();
 }
 
 /* ---------- 친구 ---------- */
@@ -1983,7 +2094,7 @@ async function editMyName() {
     nameNotice(new Date(availableAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) + ' 이후 이름을 다시 수정할 수 있습니다.');
     return;
   }
-  if (!confirm('이름은 7일에 한 번만 수정할 수 있습니다. 지금 수정하면 변경한 시점부터 7일 후에 다시 수정할 수 있습니다.\\n계속하시겠습니까?')) return;
+  if (!confirm('이름은 7일에 한 번만 수정할 수 있습니다. 지금 수정하면 변경한 시점부터 7일 후에 다시 수정할 수 있습니다.\n계속하시겠습니까?')) return;
   var next = prompt('새 이름을 입력하세요. 한글과 숫자만, 최대 12자입니다.', me.name);
   if (next === null) return;
   next = next.trim();
@@ -2319,6 +2430,8 @@ async function initPush() {       // 로그인 직후: 권한 팝업은 띄우�
     });
     try { navigator.permissions.query({ name: 'notifications' }).then(function (st) { st.onchange = function () { if (me) refreshNb(); }; }); } catch (e) {}
   }
+  await new Promise(function (r) { setTimeout(r, 3000); });       // 첫 화면 요청이 끝난 뒤에 처리한다
+  if (!me) return;
   if (Notification.permission === 'granted' && !pushOff()) enablePush();
   else { try { await getReg(); } catch (e) {} refreshNb(); }       // Service Worker 는 항상 등록해 둔다
 }
@@ -2379,6 +2492,8 @@ function resetState() {
   if (chan) { try { sb.removeChannel(chan); } catch (e) {} chan = null; }
   if (presenceChan) { try { sb.removeChannel(presenceChan); } catch (e) {} presenceChan = null; }
   onlineUsers = new Set();
+  clearTimeout(openReloadT); openReloadT = null; listDirty = false; lastLoadAt = 0;
+  try { sessionStorage.removeItem(URL_STORE); } catch (e) {}
   clearTimeout(rlT); clearTimeout(pendingRead); pendingRead = null;
   convs = new Map(); openRooms = []; reqs = []; shown = new Map(); outbox = new Map(); urls = new Map(); queued = [];
   active = null; me = null; loadTok++; firstLoading = false; pendingOpen = null; panelOpen = false;
@@ -2390,10 +2505,9 @@ function resetState() {
 }
 /* ---------- 시작 ---------- */
 function showReg(msg) {
-  $('boot').hidden = true;
   $('app').hidden = true;
   $('reg').hidden = false;
-  $('go').disabled = false;
+  $('go').disabled = false; setButtonBusy($('go'), false);
   $('rs').textContent = msg || '';
   $('nm').focus();
 }
@@ -2426,9 +2540,8 @@ async function register(name) {
   }
 }
 function enter() {
-  $('boot').hidden = true;
   $('reg').hidden = true;
-  $('app').hidden = false;
+  $('app').hidden = false; $('app').inert = false;
   setAdminName($('myn'), me.id, me.name);
   $('myc').textContent = me.code;
   if ($('listSkeleton')) $('listSkeleton').hidden = false;
@@ -2465,9 +2578,17 @@ async function start() {
     showReg(lget('pm_had', false) ? '이전 계정의 로그인 정보가 없습니다. 이름을 입력하면 새 계정이 만들어집니다. (브라우저 데이터를 지웠거나 기기를 바꾸면 익명 계정은 복구할 수 없습니다)' : '');
     return;
   }
+  // 이 기기에 저장된 내 프로필이 현재 로그인과 같으면 바로 들어가고, 서버 확인은 뒤에서 한다.
+  var cached = lget('pm_me', null), entered = false;
+  if (cached && cached.id === s.user.id && cached.name && cached.code) { me = cached; entered = true; enter(); }
   var r = await sb.from('profiles').select('id,username,user_code,username_changed_at').eq('id', s.user.id).maybeSingle();
-  if (r.error) { showReg('서버에 연결하지 못했습니다. 네트워크를 확인하고 새로고침하세요.'); return; }
+  if (entered && (!me || me.id !== s.user.id)) return;             // 확인하는 사이 로그아웃된 경우
+  if (r.error) {
+    if (!entered) showReg('서버에 연결하지 못했습니다. 네트워크를 확인하고 새로고침하세요.');
+    return;
+  }
   if (!r.data) {
+    if (entered) resetState();
     await sb.auth.signOut({ scope: 'local' });
     try { localStorage.removeItem('pm_me'); } catch (e) {}
     lset('pm_had', false);
@@ -2476,12 +2597,14 @@ async function start() {
   }
   me = { id: r.data.id, name: r.data.username, code: r.data.user_code, nameChangedAt: r.data.username_changed_at || null };
   lset('pm_me', me);
-  enter();
+  if (!entered) enter();
+  else { setAdminName($('myn'), me.id, me.name); $('myc').textContent = me.code; }
 }
 
 function init() {
   msEl = $('ms'); inp = $('inp');
   initTheme();
+  restoreUrls();
   $('themeSide').addEventListener('click', toggleTheme);
   $('themeChat').addEventListener('click', toggleTheme);
 
@@ -2558,10 +2681,7 @@ function init() {
     if (!$('joinp').hidden && !$('joinp').contains(target) && !$('joinb').contains(target)) $('joinp').hidden = true;
     if (panelOpen && !$('pl').contains(target) && !$('pb').contains(target)) { $('pl').hidden = true; panelOpen = false; }
     if (!$('mentionMenu').hidden && target !== inp && !$('mentionMenu').contains(target)) hideMentionMenu();
-    msEl.querySelectorAll('.emoji-picker:not([hidden])').forEach(function (picker) {
-      var trigger = picker.parentNode.querySelector('.react-btn');
-      if (!picker.contains(target) && !(trigger && trigger.contains(target))) picker.hidden = true;
-    });
+    if (openPicker && !openPicker.box.contains(target) && !openPicker.btn.contains(target)) closePicker();
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
@@ -2569,7 +2689,7 @@ function init() {
     if (!$('gifPicker').hidden) closeGifPicker();
     $('addp').hidden = true; $('roomp').hidden = true; $('joinp').hidden = true;
     $('pl').hidden = true; panelOpen = false; hideMentionMenu();
-    msEl.querySelectorAll('.emoji-picker').forEach(function (picker) { picker.hidden = true; });
+    closePicker();
     if (voiceRecorder && voiceRecorder.state === 'recording') stopVoiceRecording(true);
   });
   $('cf').addEventListener('submit', function (e) { e.preventDefault(); sendText(); inp.focus(); });
@@ -2592,7 +2712,7 @@ function init() {
   window.addEventListener('popstate', function () { if (active) showList(); });
 
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && me) { scheduleRead(); sync(); }
+    if (!document.hidden && me) onVisible();
   });
   window.addEventListener('focus', function () { if (me) scheduleRead(); });
   window.addEventListener('online', function () { if (me) sync(); });
